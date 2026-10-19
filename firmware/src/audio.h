@@ -1,9 +1,9 @@
 #pragma once
 #include <stdint.h>
 
-// Three-voice sine buzzer or Grove MIDI synth; one shared score and effects.
+// Three-voice buzzer (square or sine) or Grove MIDI synth; one shared score and effects.
 namespace audio {
-enum Output : uint8_t { OUT_BUZZER, OUT_SYNTH };
+enum Output : uint8_t { OUT_BUZZER, OUT_SYNTH, OUT_SOFT };  // BUZZER = loud square, SOFT = sine
 enum Sfx : uint8_t {
   SFX_STEP_UP,
   SFX_STEP_DOWN,

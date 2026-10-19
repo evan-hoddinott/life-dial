@@ -1046,7 +1046,10 @@ static void screenSettings(const Input &in) {
       case S_BACK: audio::sfx(audio::SFX_BACK); go(TMENU); return;
       case S_MUSIC: on = st.music = !st.music; break;
       case S_VOLUME: st.volume = (st.volume + 1) % 4; on = st.volume; break;
-      case S_OUTPUT: st.output = st.output == audio::OUT_BUZZER ? audio::OUT_SYNTH : audio::OUT_BUZZER; break;
+      case S_OUTPUT:  // CLASSIC -> SOFT -> UNIT SYNTH
+        st.output = st.output == audio::OUT_BUZZER ? audio::OUT_SOFT
+                    : st.output == audio::OUT_SOFT ? audio::OUT_SYNTH : audio::OUT_BUZZER;
+        break;
       case S_MULT: st.multStep = st.multStep == 5 ? 10 : 5; break;
       case S_BRIGHT: st.brightness = (st.brightness + 1) % 4; break;
       case S_CRT: on = st.scanlines = !st.scanlines; break;
@@ -1078,7 +1081,9 @@ static void screenSettings(const Input &in) {
   switch (sSel) {
     case S_MUSIC: snprintf(sub, sizeof sub, "%s", st.music ? "ON" : "OFF"); break;
     case S_VOLUME: snprintf(sub, sizeof sub, st.volume ? "%d/3" : "MUTE", st.volume); break;
-    case S_OUTPUT: snprintf(sub, sizeof sub, "%s", st.output == audio::OUT_SYNTH ? "UNIT SYNTH" : "BUZZER"); break;
+    case S_OUTPUT:
+      snprintf(sub, sizeof sub, "%s", st.output == audio::OUT_SYNTH ? "UNIT SYNTH" : st.output == audio::OUT_SOFT ? "SOFT" : "CLASSIC");
+      break;
     case S_MULT: snprintf(sub, sizeof sub, "X%d", st.multStep); break;
     case S_BRIGHT: snprintf(sub, sizeof sub, "%d/4", st.brightness + 1); break;
     case S_CRT: snprintf(sub, sizeof sub, "%s", st.scanlines ? "ON" : "OFF"); break;

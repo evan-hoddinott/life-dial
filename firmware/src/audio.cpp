@@ -1,5 +1,8 @@
-// Three-voice, enveloped sine synthesis through sigma-delta on the Dial buzzer,
-// or polyphonic General MIDI through a Grove Unit Synth (SAM2695).
+// Three enveloped voices on the Dial buzzer, or polyphonic General MIDI
+// through a Grove Unit Synth (SAM2695). The buzzer has two renderers sharing
+// one 32 kHz timer ISR: CLASSIC drives the pin as a full-swing square wave of
+// the loudest voice, with the envelope as pulse width (loud, no clicks);
+// SOFT mixes sine voices into the sigma-delta modulator (gentler, quieter).
 // Original score: 16 bars in D minor, A/B sections, 92 BPM, swung 16ths.
 #include "audio.h"
 #include <Arduino.h>
@@ -18,8 +21,9 @@ namespace audio {
 namespace {
 
 constexpr int SYNTH_TX_PIN = 2;  // Grove Port B G2 -> Unit Synth RX; G1 unused.
-constexpr uint32_t SAMPLE_RATE = 20000;
-constexpr uint32_t CARRIER_RATE = 2000000;
+constexpr uint32_t SAMPLE_RATE = 32000;
+// The buzzer driver cannot follow MHz pulses; 312.5 kHz is the SDM minimum.
+constexpr uint32_t CARRIER_RATE = 312500;
 constexpr uint32_t ATTACK_SAMPLES = SAMPLE_RATE * 5 / 1000;
 constexpr int32_t ENV_PEAK = 16384;
 constexpr int32_t ENV_SUSTAIN = 11264;
@@ -150,6 +154,8 @@ DRAM_ATTR Voice voices[3] = {};
 DRAM_ATTR portMUX_TYPE voiceMux = portMUX_INITIALIZER_UNLOCKED;
 DRAM_ATTR int32_t master = 0, masterTarget = 512;
 DRAM_ATTR int sdmIndex = 0;
+DRAM_ATTR bool squareMode = true;
+DRAM_ATTR uint32_t pinMask = 0;
 uint32_t increments[128];
 sdm_channel_handle_t modulator = nullptr;
 gptimer_handle_t sampleTimer = nullptr;
@@ -180,6 +186,8 @@ uint32_t randomState = 0x6d2b79f5;
 uint8_t bar = 0, lastHat = 255;
 uint32_t barStartUs = 0, musicStepUs = 0;
 bool haveMusicStep = false;
+
+bool isBuzzer(Output o) { return o == OUT_BUZZER || o == OUT_SOFT; }
 
 bool reached(uint32_t now, uint32_t deadline) {
   return static_cast<int32_t>(now - deadline) >= 0;
@@ -223,7 +231,29 @@ bool IRAM_ATTR sampleTick(gptimer_handle_t, const gptimer_alarm_event_data_t *, 
   // Slew master changes, including mute, instead of stepping sample amplitude.
   if (master < masterTarget) ++master;
   else if (master > masterTarget) --master;
-  mixed = (mixed * master) >> 10;  // Deliberate headroom: peak density below 50.
+
+  if (squareMode) {
+    // Loudest voice wins, effects (voice 2) first. Pulse width follows the
+    // envelope and volume: 50% duty is the loudest a square wave gets.
+    int pick = -1;
+    int32_t best = 0;
+    for (int i = 2; i >= 0; --i) {
+      int32_t e = voices[i].stage ? voices[i].envelope : 0;
+      if (e > best) { best = e; pick = i; }
+    }
+    bool high = false;
+    if (pick >= 0) {
+      uint32_t width = (static_cast<uint32_t>(best >> 7) * master) / 768;  // 0..128 of 256
+      high = (voices[pick].phase >> 24) < width;
+    }
+    portEXIT_CRITICAL_ISR(&voiceMux);
+    if (high) GPIO.out_w1ts = pinMask;
+    else GPIO.out_w1tc = pinMask;
+    return false;
+  }
+  mixed = (mixed * master) >> 8;
+  if (mixed > 127) mixed = 127;
+  if (mixed < -127) mixed = -127;
   portEXIT_CRITICAL_ISR(&voiceMux);
 
   // Arduino's prebuilt IDF lacks CONFIG_SDM_CTRL_FUNC_IN_IRAM. Use its inlined
@@ -380,8 +410,10 @@ void stopBuzzer() {
   if (!buzzerRunning) return;
   gptimer_stop(sampleTimer);
   buzzerRunning = false;
-  sdm_channel_set_pulse_density(modulator, 0);
-  sdm_channel_disable(modulator);
+  if (!squareMode) {
+    sdm_channel_set_pulse_density(modulator, 0);
+    sdm_channel_disable(modulator);
+  }
   esp_rom_gpio_connect_out_signal(outputPin, SIG_GPIO_OUT_IDX, false, false);
   gpio_set_level(static_cast<gpio_num_t>(outputPin), 0);
 }
@@ -393,13 +425,20 @@ void startBuzzer() {
   master = 0;
   masterTarget = level * 256;
   portEXIT_CRITICAL(&voiceMux);
-  esp_rom_gpio_connect_out_signal(outputPin,
-    sigma_delta_periph_signals.channels[sdmIndex].sd_sig, false, false);
-  if (sdm_channel_enable(modulator) != ESP_OK) return;
-  sdm_channel_set_pulse_density(modulator, 0);
+  squareMode = selectedOutput == OUT_BUZZER;
+  pinMask = 1u << outputPin;  // GPIO 3: within the low output register
+  if (squareMode) {
+    esp_rom_gpio_connect_out_signal(outputPin, SIG_GPIO_OUT_IDX, false, false);
+    gpio_set_level(static_cast<gpio_num_t>(outputPin), 0);
+  } else {
+    esp_rom_gpio_connect_out_signal(outputPin,
+      sigma_delta_periph_signals.channels[sdmIndex].sd_sig, false, false);
+    if (sdm_channel_enable(modulator) != ESP_OK) return;
+    sdm_channel_set_pulse_density(modulator, 0);
+  }
   gptimer_set_raw_count(sampleTimer, 0);
   if (gptimer_start(sampleTimer) == ESP_OK) buzzerRunning = true;
-  else sdm_channel_disable(modulator);
+  else if (!squareMode) sdm_channel_disable(modulator);
 }
 
 void reserveBuzzer() {
@@ -502,7 +541,7 @@ void advanceMusic(uint32_t now) {
   if (bassBeat) {
     uint8_t note = phrase.bass[slot / 4] + transpose;
     uint32_t bassMs = (pair * 3 / 2 - age) / 1000;
-    if (selectedOutput == OUT_BUZZER) buzzerNote(1, note, bassMs, 10);
+    if (isBuzzer(selectedOutput)) buzzerNote(1, note, bassMs, 10);
     else {
       midiNote(BASS_CH, note, 62, bassMs, now);
       if (slot % 4 == 0) {
@@ -515,7 +554,7 @@ void advanceMusic(uint32_t now) {
   bool leadBeat = mood == 2 ? ((bar & 1) && slot == 11) : odd;
   if (leadBeat && phrase.lead[slot / 2]) {
     uint8_t note = phrase.lead[slot / 2] + transpose;
-    if (selectedOutput == OUT_BUZZER) buzzerNote(0, note, gateMs, 16);
+    if (isBuzzer(selectedOutput)) buzzerNote(0, note, gateMs, 16);
     else midiNote(LEAD_CH, note, 65, gateMs > 35 ? gateMs - 12 : gateMs, now);
   }
 }
@@ -525,7 +564,7 @@ void renderEffectStep(uint32_t now) {
   uint32_t ageMs = (now - effectStepUs) / 1000;
   if (step.note == 0 || ageMs >= step.ms) return;
   uint32_t remaining = step.ms - ageMs;
-  if (selectedOutput == OUT_BUZZER) buzzerNote(2, step.note, remaining, 36);
+  if (isBuzzer(selectedOutput)) buzzerNote(2, step.note, remaining, 36);
   else midiNote(SFX_CH, step.note, 78, remaining, now);
 }
 
@@ -586,7 +625,7 @@ void begin(int pin) {
   haveMusicStep = false;
   lastHat = 255;
   barStartUs = micros();
-  if (selectedOutput == OUT_BUZZER) startBuzzer();
+  if (isBuzzer(selectedOutput)) startBuzzer();
   else if (synthReady) configureSynth();
 }
 
@@ -638,7 +677,7 @@ void sfx(Sfx s, int streak) {
 }
 
 void setOutput(Output o) {
-  if ((o != OUT_BUZZER && o != OUT_SYNTH) || o == selectedOutput) return;
+  if ((o != OUT_BUZZER && o != OUT_SYNTH && o != OUT_SOFT) || o == selectedOutput) return;
   if (initialized) {
     stopBuzzer();
     if (selectedOutput == OUT_SYNTH && synthReady) allNotesOff();
@@ -648,7 +687,7 @@ void setOutput(Output o) {
   haveMusicStep = false;
   lastHat = 255;
   if (!initialized) return;
-  if (o == OUT_BUZZER) startBuzzer();
+  if (isBuzzer(o)) startBuzzer();
   else if (synthReady) configureSynth();
   pumpMidi();
 }
