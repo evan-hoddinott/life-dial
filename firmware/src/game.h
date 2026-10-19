@@ -28,8 +28,13 @@ struct Settings {
   bool music;
   uint8_t volume;  // 0..3
   bool scanlines;
-  bool rotate;     // turn the screen to face the selected player
+  bool rotate;       // turn the screen to face the selected player
+  uint8_t multStep;  // life per click while the knob is held: 5 or 10
+  uint8_t brightness;  // 0..3
+  bool knobReverse;
+  uint8_t output;    // audio::Output
 };
+void resetSettings();
 
 extern Table t;
 extern Settings settings;

@@ -3,8 +3,9 @@
 // table, audio.* plays music and effects.
 //
 // Arena controls: knob = selected player's life, tap seat = select,
-// tap centre = player menu, press = pass turn, hold = table menu.
-// Serial test harness (115200): "+n" "-n" turn, "b" press, "B" hold,
+// tap centre = player menu, press = pass turn, hold = table menu,
+// press + turn = mult (x5 / x10 per click).
+// Serial test harness (115200): "+n" "-n" turn, "*n" mult turn, "b" press, "B" hold,
 // "t x y" tap (device px), "d" dump framebuffer, "s" print state.
 #include <M5Dial.h>
 
@@ -30,13 +31,14 @@ static const int ROT_SENSE = 1;     // flip if auto-rotate faces the wrong playe
 
 struct Input {
   int turn = 0;
+  bool mult = false;  // turned while the knob was held down: steps are xN
   bool press = false, hold = false, tap = false;
   int tx = 0, ty = 0;  // native (120px) coords
   bool dump = false, state = false;
 };
 
 static long lastEnc = 0;
-static bool btnDown = false, holdFired = false;
+static bool btnDown = false, holdFired = false, btnTurned = false;
 static uint32_t btnAt = 0;
 static bool touchDown = false;
 static int touchX0, touchY0, touchX, touchY;
@@ -76,6 +78,10 @@ static void pollSerial(Input &in) {
     switch (serBuf[0]) {
       case '+': in.turn += serBuf[1] ? atoi(serBuf + 1) : 1; break;
       case '-': in.turn -= serBuf[1] ? atoi(serBuf + 1) : 1; break;
+      case '*':
+        in.turn += atoi(serBuf + 1) * game::settings.multStep;
+        in.mult = true;
+        break;
       case 'b': in.press = true; break;
       case 'B': in.hold = true; break;
       case 't': {
@@ -97,23 +103,33 @@ static Input pollInput() {
   Input in;
   uint32_t now = millis();
 
-  long enc = M5Dial.Encoder.read();
-  long steps = (enc - lastEnc) / ENC_PER_STEP;
-  if (steps) {
-    lastEnc += steps * ENC_PER_STEP;
-    in.turn += steps * ENC_DIR;
-  }
-
   bool b = digitalRead(BUTTON_PIN) == LOW;
   if (b && !btnDown) {
     btnAt = now;
     holdFired = false;
+    btnTurned = false;
   }
-  if (b && !holdFired && now - btnAt > 600) {
+
+  // Turning while the knob is pressed is Balatro "mult": every click counts
+  // x5 (or x10). Pressing then turning cancels the press/hold.
+  long enc = M5Dial.Encoder.read();
+  long steps = (enc - lastEnc) / ENC_PER_STEP;
+  if (steps) {
+    lastEnc += steps * ENC_PER_STEP;
+    int s = steps * ENC_DIR * (game::settings.knobReverse ? -1 : 1);
+    if (b && !holdFired) {
+      btnTurned = true;
+      in.mult = true;
+      s *= game::settings.multStep;
+    }
+    in.turn += s;
+  }
+
+  if (b && !holdFired && !btnTurned && now - btnAt > 700) {
     in.hold = true;
     holdFired = true;
   }
-  if (!b && btnDown && !holdFired && now - btnAt > 20) in.press = true;
+  if (!b && btnDown && !holdFired && !btnTurned && now - btnAt > 20) in.press = true;
   btnDown = b;
 
   int x, y;
@@ -143,10 +159,10 @@ static Input pollInput() {
 // ---------------------------------------------------------------------------
 // Screen state and juice
 
-enum Screen { TITLE, SETUP_PLAYERS, SETUP_LIFE, STARTER, ARENA, PMENU, TMENU, COUNTER, CMDR, DICE, COIN,
-              ELIM, VICTORY };
+enum Screen { TITLE, SETUP_PLAYERS, SETUP_LIFE, STARTER, ARENA, PMENU, TMENU, SETTINGS, COUNTER, CMDR, DICE,
+              COIN, ELIM, VICTORY };
 static const char *SCREEN_NAMES[] = {"title", "players", "life", "starter", "arena", "pmenu", "tmenu",
-                                     "counter", "cmdr", "dice", "coin", "elim", "victory"};
+                                     "settings", "counter", "cmdr", "dice", "coin", "elim", "victory"};
 
 static Screen screen = TITLE;
 static uint32_t screenAt = 0;
@@ -172,13 +188,15 @@ static void go(Screen s) {
   lastInputAt = screenAt;
 }
 
-static uint8_t REMAP_SPARK_GOLD[64], REMAP_STAR_GOLD[64], REMAP_DESAT[64];
+static uint8_t REMAP_SPARK_GOLD[64], REMAP_STAR_GOLD[64], REMAP_DESAT[64], REMAP_BOLT_RED[64];
 
 static void initRemaps() {
   for (int i = 0; i < 64; ++i) REMAP_SPARK_GOLD[i] = REMAP_STAR_GOLD[i] = REMAP_DESAT[i] = i;
   // heal sparkle (greens) -> gold, experience star (violets) -> gold
   REMAP_SPARK_GOLD[20] = 25; REMAP_SPARK_GOLD[21] = 26; REMAP_SPARK_GOLD[22] = 27; REMAP_SPARK_GOLD[23] = 28;
   REMAP_STAR_GOLD[29] = 25; REMAP_STAR_GOLD[30] = 26; REMAP_STAR_GOLD[31] = 27;
+  for (int i = 0; i < 64; ++i) REMAP_BOLT_RED[i] = i;
+  for (int i = 0; i < 5; ++i) REMAP_BOLT_RED[24 + i] = 9 + i;
   // desaturate: every color to the neutral ramp by luminance
   static const uint8_t grays[] = {SHADOW, OUTLINE, DARK, MID, GRAY, LIGHT, PALE, CREAM};
   for (int i = 1; i < (int)(sizeof PALETTE_BE / 2); ++i) {
@@ -243,6 +261,25 @@ static void drawFx(int cx, int cy) {
   dt = now - fxHealAt;
   if (fxHealAt && dt < 640)
     blit(FX_HEAL[(dt / 80) % FX_HEAL_N], FX_HEAL_W, FX_HEAL_H, cx - 32, cy - 32, 2, healRemap);
+}
+
+// Balatro's red "mult" chip, shown while the knob is held and turned.
+static uint32_t multAt = 0;
+static bool multVisible() {
+  uint32_t now = millis();
+  return (btnDown && (btnTurned || now - btnAt > 150) && !holdFired) || (multAt && now - multAt < 700);
+}
+static void drawMultChip(int x, int y) {
+  char buf[6];
+  snprintf(buf, sizeof buf, "X%d", game::settings.multStep);
+  int w = textWidth(buf) + 4, h = 12;
+  int lift = popLift(millis() - multAt, 3);
+  for (int j = -1; j <= h; ++j)
+    for (int i = -1; i <= w; ++i) {
+      bool corner = (i <= 0 || i >= w - 1) && (j <= 0 || j >= h - 1);
+      if (!corner) px(x + i, y + j + lift, (i < 0 || j < 0 || i >= w || j >= h) ? OUTLINE : (j >= h - 3 ? 10 : 11));
+    }
+  text(buf, x + 2, y + 1 + lift);
 }
 
 static const uint8_t *flashRemap(const uint8_t *normal) {
@@ -689,6 +726,7 @@ static void screenArena(const Input &in) {
   const uint8_t *normal = t.life[sel] <= 5 ? REMAP_RED : nullptr;
   if (game::dead(sel)) normal = REMAP_GRAY;
   number(shown[sel], 60, numY, MD, batchSeat == sel ? flashRemap(normal) : normal);
+  if (multVisible()) drawMultChip(60 + numberWidth(shown[sel], MD) / 2 - 12, numY - 7);
 
   // label: "P3" in seat color, then the running batch delta
   char who[12], delta[12] = "";
@@ -887,13 +925,14 @@ static void screenCmdr(const Input &in) {
   textC(lb, 60, 31, 1, seatRemap(cmdSrc));
   int v = t.cmd[sel][cmdSrc];
   number(v, 60, 42 + popLift(millis() - popAt, 4), MD, v >= 15 ? REMAP_RED : nullptr);
+  if (multVisible()) drawMultChip(60 + numberWidth(v, MD) / 2 - 12, 35);
   snprintf(lb, sizeof lb, "P%d LIFE %d", sel + 1, t.life[sel]);
   textC(lb, 60, 81, 1, REMAP_RED);
 }
 
 // Table menu ------------------------------------------------------------------
 
-enum TItem { T_BACK, T_DICE, T_COIN, T_STARTER, T_DAYNIGHT, T_UNDO, T_MUSIC, T_SOUND, T_CRT, T_ROTATE, T_NEW, T_N };
+enum TItem { T_BACK, T_DICE, T_COIN, T_STARTER, T_DAYNIGHT, T_UNDO, T_SETTINGS, T_NEW, T_N };
 static int tSel = 0;
 static void startFlip();
 static int dieIdx = 5, dieCount = 1;
@@ -901,7 +940,6 @@ static void startRoll();
 
 static void screenTMenu(const Input &in) {
   audio::setMood(2);
-  auto &st = game::settings;
   RingItem items[T_N] = {
       {ICON_LIFE, nullptr},
       {ICON_D20, nullptr},
@@ -909,10 +947,7 @@ static void screenTMenu(const Input &in) {
       {ICON_EXPERIENCE, REMAP_STAR_GOLD},
       {t.dayNight == game::DN_NIGHT ? ICON_NIGHT : ICON_DAY, t.dayNight ? nullptr : REMAP_DESAT},
       {ICON_UNDO, nullptr},
-      {ICON_MUSIC, st.music ? nullptr : REMAP_DESAT},
-      {ICON_SOUND, st.volume ? nullptr : REMAP_DESAT},
-      {ICON_SETTINGS, st.scanlines ? nullptr : REMAP_DESAT},
-      {ICON_PLAYER, st.rotate ? nullptr : REMAP_DESAT},
+      {ICON_SETTINGS, nullptr},
       {ICON_TIMER, nullptr},
   };
   if (in.hold || millis() - lastInputAt > 12000) {
@@ -929,6 +964,7 @@ static void screenTMenu(const Input &in) {
       case T_STARTER: audio::sfx(audio::SFX_SELECT); startRoulette(); return;
       case T_DAYNIGHT:
         game::beginChange();
+        game::endBatch();
         t.dayNight = t.dayNight == game::DN_DAY ? game::DN_NIGHT : game::DN_DAY;
         audio::sfx(audio::SFX_TOGGLE_ON);
         break;
@@ -942,29 +978,7 @@ static void screenTMenu(const Input &in) {
         }
         go(ARENA);
         return;
-      case T_MUSIC:
-        st.music = !st.music;
-        audio::setMusicEnabled(st.music);
-        audio::sfx(st.music ? audio::SFX_TOGGLE_ON : audio::SFX_TOGGLE_OFF);
-        game::saveSettings();
-        break;
-      case T_SOUND:
-        st.volume = (st.volume + 3) % 4;
-        audio::setVolume(st.volume);
-        audio::sfx(audio::SFX_SELECT);
-        game::saveSettings();
-        break;
-      case T_CRT:
-        st.scanlines = !st.scanlines;
-        setScanlines(st.scanlines);
-        audio::sfx(st.scanlines ? audio::SFX_TOGGLE_ON : audio::SFX_TOGGLE_OFF);
-        game::saveSettings();
-        break;
-      case T_ROTATE:
-        st.rotate = !st.rotate;
-        audio::sfx(st.rotate ? audio::SFX_TOGGLE_ON : audio::SFX_TOGGLE_OFF);
-        game::saveSettings();
-        break;
+      case T_SETTINGS: audio::sfx(audio::SFX_SELECT); go(SETTINGS); return;
       case T_NEW:
         audio::sfx(audio::SFX_SELECT);
         setupPlayers = t.players;
@@ -976,21 +990,105 @@ static void screenTMenu(const Input &in) {
   levels(SWIRL_LV[(millis() / 100) % 24], STEPS_TITLE, 29);
   drawRing(items, T_N, tSel, RAMP_B);
   static const char *names[T_N] = {"BACK", "DICE", "COIN", "WHO STARTS", "DAY/NIGHT", "UNDO",
-                                   "MUSIC", "VOLUME", "CRT", "AUTO-TURN", "NEW GAME"};
+                                   "SETTINGS", "NEW GAME"};
   char sub[12] = "";
   switch (tSel) {
     case T_DAYNIGHT:
       snprintf(sub, sizeof sub, "%s", t.dayNight == game::DN_OFF ? "OFF" : (t.dayNight == game::DN_DAY ? "DAY" : "NIGHT"));
       break;
-    case T_MUSIC: snprintf(sub, sizeof sub, "%s", st.music ? "ON" : "OFF"); break;
-    case T_SOUND: snprintf(sub, sizeof sub, "%d", st.volume); break;
-    case T_CRT: snprintf(sub, sizeof sub, "%s", st.scanlines ? "ON" : "OFF"); break;
-    case T_ROTATE: snprintf(sub, sizeof sub, "%s", st.rotate ? "ON" : "OFF"); break;
     case T_STARTER: snprintf(sub, sizeof sub, "ROUND %d", t.round); break;
     default: break;
   }
   textC(names[tSel], 60, 66);
   if (sub[0]) textC(sub, 60, 78, 1, REMAP_GOLD);
+}
+
+// Settings ----------------------------------------------------------------------
+
+enum SItem { S_BACK, S_MUSIC, S_VOLUME, S_OUTPUT, S_MULT, S_BRIGHT, S_CRT, S_ROTATE, S_KNOB, S_RESET, S_N };
+static int sSel = 0;
+static uint32_t resetArmedAt = 0;
+static const uint8_t BRIGHTNESS[4] = {50, 100, 160, 230};
+
+static void applySettings() {
+  auto &st = game::settings;
+  setScanlines(st.scanlines);
+  M5Dial.Display.setBrightness(BRIGHTNESS[st.brightness & 3]);
+  audio::setOutput((audio::Output)st.output);
+  audio::setVolume(st.volume);
+  audio::setMusicEnabled(st.music);
+}
+
+static void screenSettings(const Input &in) {
+  audio::setMood(2);
+  auto &st = game::settings;
+  RingItem items[S_N] = {
+      {ICON_LIFE, nullptr},
+      {ICON_MUSIC, st.music ? nullptr : REMAP_DESAT},
+      {ICON_SOUND, st.volume ? nullptr : REMAP_DESAT},
+      {ICON_MUSIC, REMAP_GOLD},
+      {ICON_ENERGY, REMAP_BOLT_RED},
+      {ICON_DAY, nullptr},
+      {ICON_SETTINGS, st.scanlines ? nullptr : REMAP_DESAT},
+      {ICON_PLAYER, st.rotate ? nullptr : REMAP_DESAT},
+      {ICON_UNDO, nullptr},
+      {ICON_DEFEATED, nullptr},
+  };
+  if (in.hold || millis() - lastInputAt > 20000) {
+    go(TMENU);
+    return;
+  }
+  if (in.turn || in.tap || in.press) lastInputAt = millis();
+  int act = ringInput(in, S_N, sSel);
+  if (act >= 0) {
+    bool on = true;
+    switch (act) {
+      case S_BACK: audio::sfx(audio::SFX_BACK); go(TMENU); return;
+      case S_MUSIC: on = st.music = !st.music; break;
+      case S_VOLUME: st.volume = (st.volume + 1) % 4; on = st.volume; break;
+      case S_OUTPUT: st.output = st.output == audio::OUT_BUZZER ? audio::OUT_SYNTH : audio::OUT_BUZZER; break;
+      case S_MULT: st.multStep = st.multStep == 5 ? 10 : 5; break;
+      case S_BRIGHT: st.brightness = (st.brightness + 1) % 4; break;
+      case S_CRT: on = st.scanlines = !st.scanlines; break;
+      case S_ROTATE: on = st.rotate = !st.rotate; break;
+      case S_KNOB: st.knobReverse = !st.knobReverse; break;
+      case S_RESET:
+        if (millis() - resetArmedAt < 3000) {
+          game::resetSettings();
+          resetArmedAt = 0;
+          shake(3, 250);
+        } else {
+          resetArmedAt = millis();
+          audio::sfx(audio::SFX_MOVE);
+          return;
+        }
+        break;
+    }
+    game::saveSettings();
+    applySettings();
+    audio::sfx(on ? audio::SFX_TOGGLE_ON : audio::SFX_TOGGLE_OFF);
+    ringMovedAt = millis();
+  }
+
+  levels(SWIRL_LV[(millis() / 100) % 24], STEPS_TITLE, 29);
+  drawRing(items, S_N, sSel, RAMP_B);
+  static const char *names[S_N] = {"BACK", "MUSIC", "VOLUME", "SPEAKER", "MULT STEP",
+                                   "BRIGHTNESS", "CRT LINES", "AUTO-TURN", "KNOB DIR", "RESET"};
+  char sub[16] = "";
+  switch (sSel) {
+    case S_MUSIC: snprintf(sub, sizeof sub, "%s", st.music ? "ON" : "OFF"); break;
+    case S_VOLUME: snprintf(sub, sizeof sub, st.volume ? "%d/3" : "MUTE", st.volume); break;
+    case S_OUTPUT: snprintf(sub, sizeof sub, "%s", st.output == audio::OUT_SYNTH ? "UNIT SYNTH" : "BUZZER"); break;
+    case S_MULT: snprintf(sub, sizeof sub, "X%d", st.multStep); break;
+    case S_BRIGHT: snprintf(sub, sizeof sub, "%d/4", st.brightness + 1); break;
+    case S_CRT: snprintf(sub, sizeof sub, "%s", st.scanlines ? "ON" : "OFF"); break;
+    case S_ROTATE: snprintf(sub, sizeof sub, "%s", st.rotate ? "ON" : "OFF"); break;
+    case S_KNOB: snprintf(sub, sizeof sub, "%s", st.knobReverse ? "REVERSED" : "NORMAL"); break;
+    case S_RESET: snprintf(sub, sizeof sub, "%s", millis() - resetArmedAt < 3000 ? "AGAIN?" : "DEFAULTS"); break;
+    default: break;
+  }
+  textC(names[sSel], 60, 66);
+  if (sub[0]) textC(sub, 60, 78, 1, sSel == S_MULT ? REMAP_RED : REMAP_GOLD);
 }
 
 // Dice --------------------------------------------------------------------------
@@ -1225,12 +1323,8 @@ void setup() {
   victoryShown = game::alive() <= 1;
   sel = t.turn;
 
-  setScanlines(game::settings.scanlines);
   audio::begin(BUZZER_PIN);
-  audio::setVolume(game::settings.volume);
-  audio::setMusicEnabled(game::settings.music);
-
-  M5Dial.Display.setBrightness(160);
+  applySettings();
   lastEnc = M5Dial.Encoder.read();
   go(TITLE);
   Serial.println("lifedial: ready");
@@ -1241,6 +1335,7 @@ static float fps = 0;
 
 void loop() {
   Input in = pollInput();
+  if (in.mult) multAt = millis();
   audio::update();
 
   switch (screen) {
@@ -1251,6 +1346,7 @@ void loop() {
     case ARENA: screenArena(in); break;
     case PMENU: screenPMenu(in); break;
     case TMENU: screenTMenu(in); break;
+    case SETTINGS: screenSettings(in); break;
     case COUNTER: screenCounter(in); break;
     case CMDR: screenCmdr(in); break;
     case DICE: screenDice(in); break;
@@ -1271,6 +1367,7 @@ void loop() {
       case ARENA: screenArena(none); break;
       case PMENU: screenPMenu(none); break;
       case TMENU: screenTMenu(none); break;
+      case SETTINGS: screenSettings(none); break;
       case COUNTER: screenCounter(none); break;
       case CMDR: screenCmdr(none); break;
       case DICE: screenDice(none); break;

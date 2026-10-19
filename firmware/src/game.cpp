@@ -5,11 +5,12 @@
 
 namespace game {
 
-static const uint8_t TABLE_VERSION = 1, SETTINGS_VERSION = 1;
+static const uint8_t TABLE_VERSION = 1, SETTINGS_VERSION = 2;
 static const int HIST = 24;
 
 Table t;
-Settings settings = {SETTINGS_VERSION, false, 2, true, false};  // music off by default
+static const Settings DEFAULT_SETTINGS = {SETTINGS_VERSION, false /*music*/, 2, true, false, 5, 2, false, 0};
+Settings settings = DEFAULT_SETTINGS;
 
 static Table hist[HIST];
 static int histN = 0;
@@ -93,6 +94,11 @@ void load() {
   else
     newTable(4, 40);
   dirty = false;
+}
+
+void resetSettings() {
+  settings = DEFAULT_SETTINGS;
+  saveSettings();
 }
 
 void saveSettings() { prefs.putBytes("settings", &settings, sizeof settings); }

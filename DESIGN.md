@@ -34,6 +34,8 @@ Title ─press─▶ Players (2–8) ─▶ Starting life (20/25/30/40) ─▶ W
 - **Tap a seat**: select that player.
 - **Press**: pass the turn to the next living player (turn marker moves, the
   selection follows, and the round counter ticks).
+- **Press + turn** (*mult*): every click counts ×5 (or ×10, in settings), with
+  a red ×N chip on the number, Balatro's mult. Works on every counter.
 - **Tap the center**: that player's menu.
 - **Hold**: table menu.
 
@@ -46,7 +48,11 @@ City's blessing · Back
 - **Monarch / Initiative** are unique: taking one moves it from whoever had it.
 
 ### Table menu
-Dice · Coin · Who starts · Day/Night · Music · Sound · Undo · New game · Back
+Dice · Coin · Who starts · Day/Night · Undo · Settings · New game · Back
+
+### Settings
+Music · Volume · Speaker (buzzer / Unit Synth) · Mult step (×5/×10) ·
+Brightness · CRT lines · Auto-turn · Knob direction · Reset (press twice)
 
 - **Dice**: ring of d4 d6 d8 d10 d12 d20 d100. Tap a die, turn the knob for
   how many (1–6), tap the center or press to roll. Shows the total and each die.
@@ -68,7 +74,10 @@ so a reset or dead battery doesn't lose the game.
   scale 2× with scanlines, pushed by DMA at ~45–50 fps.
 - Rotary encoder: 4 counts per detent. Button on G42. FT3267 touch polled
   directly (M5's driver drops drags).
-- Piezo on G3: one square-wave voice. Music and effects share it; effects
-  interrupt the music.
+- Piezo on G3, driven by the S3's sigma-delta modulator from a 20 kHz timer:
+  three soft sine voices with envelopes, so effects layer over music.
+- Optional **M5Stack Unit Synth** (SAM2695 General MIDI + 1 W speaker) on Grove
+  Port B: MIDI out on G2 at 31250 baud. Electric piano, bass, drums, and
+  instrument-matched effects. Select it under Settings → Speaker.
 - Future: several Dials could sync over ESP-NOW (each player has their own), as
   SoulDial does. The state model (one table, seats) is already shaped for it.

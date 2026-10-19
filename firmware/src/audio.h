@@ -1,7 +1,9 @@
 #pragma once
 #include <stdint.h>
 
+// Three-voice sine buzzer or Grove MIDI synth; one shared score and effects.
 namespace audio {
+enum Output : uint8_t { OUT_BUZZER, OUT_SYNTH };
 enum Sfx : uint8_t {
   SFX_STEP_UP,
   SFX_STEP_DOWN,
@@ -27,6 +29,8 @@ enum Sfx : uint8_t {
 };
 void begin(int pin);
 void update();
+void setOutput(Output o);  // default OUT_BUZZER; resources reserved by begin()
+Output output();
 void sfx(Sfx s, int streak = 0);
 void setSfxEnabled(bool on);
 bool sfxEnabled();
