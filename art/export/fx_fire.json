@@ -1,0 +1,91 @@
+{ "frames": [
+   {
+    "filename": "fx_fire 0.aseprite",
+    "frame": { "x": 0, "y": 0, "w": 80, "h": 30 },
+    "rotated": false,
+    "trimmed": false,
+    "spriteSourceSize": { "x": 0, "y": 0, "w": 80, "h": 30 },
+    "sourceSize": { "w": 80, "h": 30 },
+    "duration": 70
+   },
+   {
+    "filename": "fx_fire 1.aseprite",
+    "frame": { "x": 80, "y": 0, "w": 80, "h": 30 },
+    "rotated": false,
+    "trimmed": false,
+    "spriteSourceSize": { "x": 0, "y": 0, "w": 80, "h": 30 },
+    "sourceSize": { "w": 80, "h": 30 },
+    "duration": 70
+   },
+   {
+    "filename": "fx_fire 2.aseprite",
+    "frame": { "x": 160, "y": 0, "w": 80, "h": 30 },
+    "rotated": false,
+    "trimmed": false,
+    "spriteSourceSize": { "x": 0, "y": 0, "w": 80, "h": 30 },
+    "sourceSize": { "w": 80, "h": 30 },
+    "duration": 70
+   },
+   {
+    "filename": "fx_fire 3.aseprite",
+    "frame": { "x": 240, "y": 0, "w": 80, "h": 30 },
+    "rotated": false,
+    "trimmed": false,
+    "spriteSourceSize": { "x": 0, "y": 0, "w": 80, "h": 30 },
+    "sourceSize": { "w": 80, "h": 30 },
+    "duration": 70
+   },
+   {
+    "filename": "fx_fire 4.aseprite",
+    "frame": { "x": 320, "y": 0, "w": 80, "h": 30 },
+    "rotated": false,
+    "trimmed": false,
+    "spriteSourceSize": { "x": 0, "y": 0, "w": 80, "h": 30 },
+    "sourceSize": { "w": 80, "h": 30 },
+    "duration": 70
+   },
+   {
+    "filename": "fx_fire 5.aseprite",
+    "frame": { "x": 400, "y": 0, "w": 80, "h": 30 },
+    "rotated": false,
+    "trimmed": false,
+    "spriteSourceSize": { "x": 0, "y": 0, "w": 80, "h": 30 },
+    "sourceSize": { "w": 80, "h": 30 },
+    "duration": 70
+   },
+   {
+    "filename": "fx_fire 6.aseprite",
+    "frame": { "x": 480, "y": 0, "w": 80, "h": 30 },
+    "rotated": false,
+    "trimmed": false,
+    "spriteSourceSize": { "x": 0, "y": 0, "w": 80, "h": 30 },
+    "sourceSize": { "w": 80, "h": 30 },
+    "duration": 70
+   },
+   {
+    "filename": "fx_fire 7.aseprite",
+    "frame": { "x": 560, "y": 0, "w": 80, "h": 30 },
+    "rotated": false,
+    "trimmed": false,
+    "spriteSourceSize": { "x": 0, "y": 0, "w": 80, "h": 30 },
+    "sourceSize": { "w": 80, "h": 30 },
+    "duration": 70
+   }
+ ],
+ "meta": {
+  "app": "http://www.aseprite.org/",
+  "version": "1.x-b3e34ac-dev",
+  "image": "fx_fire.png",
+  "format": "I8",
+  "size": { "w": 640, "h": 30 },
+  "scale": "1",
+  "frameTags": [
+   { "name": "loop", "from": 0, "to": 7, "direction": "forward", "color": "#000000ff" }
+  ],
+  "layers": [
+   { "name": "fx_fire", "opacity": 255, "blendMode": "normal" }
+  ],
+  "slices": [
+  ]
+ }
+}

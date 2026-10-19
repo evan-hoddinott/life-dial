@@ -1,4 +1,4 @@
--- Shared 32-color palette for the life counter. Indexed sprites use these
+-- Shared 47-color palette for the life counter. Indexed sprites use these
 -- indices directly, so the firmware can re-theme by swapping ramps.
 -- Index 0 is the transparent key.
 
@@ -18,7 +18,12 @@ P.hex = {
   "4a2e0a", "9a5f12", "e8a020", "ffd24a", "fff2b0",
   -- violet (B)
   "3a1450", "7a2fa0", "c070e0",
+  -- extra seat colors: orange, teal, pink
+  "3d1a08", "8a3a0c", "e0701a", "ff9a3a", "ffd08a",
+  "0a2d2e", "15605c", "1fa39a", "4fe0d0", "b0fff4",
+  "3d0f2e", "7a1f5c", "c8409a", "ff70c8", "ffb8e6",
 }
+P.N = #P.hex + 1
 
 P.SHADOW, P.OUTLINE, P.DARK, P.MID, P.GRAY, P.LIGHT, P.PALE, P.CREAM = 1, 2, 3, 4, 5, 6, 7, 8
 
@@ -30,11 +35,17 @@ P.ramp = {
   W = { 24, 25, 26, 27, 28 },
   B = { 1, 29, 30, 31, 7 },
   N = { 2, 3, 4, 5, 6 },
+  O = { 32, 33, 34, 35, 36 },
+  C = { 37, 38, 39, 40, 41 },
+  K = { 42, 43, 44, 45, 46 },
 }
 
+-- Seat colors for players 1..8, in order.
+P.SEATS = { "R", "U", "G", "W", "B", "O", "C", "K" }
+
 function P.build()
-  local pal = Palette(32)
-  for i = 0, 31 do
+  local pal = Palette(P.N)
+  for i = 0, P.N - 1 do
     local h = P.hex[i]
     pal:setColor(i, Color{ r = tonumber(h:sub(1, 2), 16), g = tonumber(h:sub(3, 4), 16),
                            b = tonumber(h:sub(5, 6), 16), a = (i == 0) and 0 or 255 })

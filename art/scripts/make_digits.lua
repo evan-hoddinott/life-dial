@@ -3,7 +3,9 @@
 local ROOT = app.params.root
 local P = dofile(ROOT .. "/scripts/palette.lua")
 
-local SCALE, OUTLINE, SHADOW_DY = 4, 1, 2
+-- --script-param scale=3 name=digits_md for the smaller arena set
+local SCALE, OUTLINE, SHADOW_DY = tonumber(app.params.scale or 4), 1, 2
+local NAME = app.params.name or "digits"
 
 local GLYPHS = {
   { "0", { "..####..", ".######.", "###..###", "##....##", "##....##", "##....##",
@@ -103,11 +105,11 @@ for i, g in ipairs(GLYPHS) do
   local t = spr:newTag(i, i); t.name = g[1]
 end
 
-spr:saveAs(ROOT .. "/sprites/digits.aseprite")
+spr:saveAs(ROOT .. "/sprites/" .. NAME .. ".aseprite")
 app.command.ExportSpriteSheet{
   ui = false, type = SpriteSheetType.HORIZONTAL,
-  textureFilename = ROOT .. "/export/digits_strip.png",
-  dataFilename = ROOT .. "/export/digits_strip.json", dataFormat = SpriteSheetDataFormat.JSON_ARRAY,
+  textureFilename = ROOT .. "/export/" .. NAME .. "_strip.png",
+  dataFilename = ROOT .. "/export/" .. NAME .. "_strip.json", dataFormat = SpriteSheetDataFormat.JSON_ARRAY,
   listTags = true,
 }
-print(string.format("digits ok: %d glyphs, cell %dx%d", #GLYPHS, CW, CH))
+print(string.format(NAME .. " ok: %d glyphs, cell %dx%d", #GLYPHS, CW, CH))

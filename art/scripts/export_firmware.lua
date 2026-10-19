@@ -19,13 +19,13 @@ end
 -- palette, RGB565 byte-swapped for direct SPI pushes
 do
   local vals = {}
-  for i = 0, 31 do
+  for i = 0, P.N - 1 do
     local h = P.hex[i]
     local r, g, b = tonumber(h:sub(1, 2), 16), tonumber(h:sub(3, 4), 16), tonumber(h:sub(5, 6), 16)
     local v = ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3)
     vals[#vals + 1] = ("0x%04x"):format(((v & 0xff) << 8) | (v >> 8))
   end
-  out:write("static const uint16_t PALETTE_BE[32] = {" .. table.concat(vals, ",") .. "};\n\n")
+  out:write("static const uint16_t PALETTE_BE[" .. P.N .. "] = {" .. table.concat(vals, ",") .. "};\n\n")
 end
 
 -- level maps -------------------------------------------------------------------
@@ -102,6 +102,7 @@ local function sheet(file, cname, hideFirstLayer)
 end
 
 sheet("digits", "DIGITS")
+sheet("digits_md", "DIGITS_MD")
 local icons = sheet("icons", "ICONS")
 out:write("enum IconId {\n")
 for _, tg in ipairs(icons) do out:write(("  ICON_%s = %d,\n"):format(tg[1]:upper(), tg[2])) end
@@ -111,6 +112,7 @@ out:write(('static const char FONT_CHARS[] = "%s";\n\n'):format(F.CHARS))
 sheet("fx_damage", "FX_DAMAGE")
 sheet("fx_heal", "FX_HEAL")
 sheet("fx_coin", "FX_COIN")
+sheet("fx_fire", "FX_FIRE")
 -- full screens: art layer only (backgrounds come from the level maps)
 for _, s in ipairs({ { "screen_title", "ART_TITLE" }, { "screen_victory", "ART_VICTORY" },
                      { "screen_defeat", "ART_DEFEAT" } }) do
@@ -132,6 +134,9 @@ for _, th in ipairs({ "W", "U", "B", "R", "G" }) do
   out:write(("static const uint8_t ACCENT_%s = %d;\n"):format(th, h[2]))
   out:write(("static const uint8_t RAMP_%s[5] = {%s};\n"):format(th, table.concat(h, ",")))
 end
+out:write("// seat colors for players 1..8 (dark..light ramps)\nstatic const uint8_t SEAT_RAMP[8][5] = {\n")
+for _, th in ipairs(P.SEATS) do out:write("  {" .. table.concat(P.ramp[th], ",") .. "}, // " .. th .. "\n") end
+out:write("};\n")
 steps("STEPS_TITLE", { P.SHADOW, P.OUTLINE, P.DARK, 29, 30, 31 })
 steps("STEPS_DEFEAT", { P.SHADOW, P.OUTLINE, P.DARK, 9, P.MID, 10 })
 steps("STEPS_VICTORY", { P.OUTLINE, 24, 25, 26, 27, 28 })

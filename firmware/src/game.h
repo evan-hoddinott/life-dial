@@ -1,0 +1,56 @@
+// Table state for 2..8 players, batched undo history, and flash persistence.
+#pragma once
+#include <stdint.h>
+
+namespace game {
+
+constexpr int MAXP = 8;
+enum Counter : uint8_t { POISON, ENERGY, EXPERIENCE, RAD, NCOUNTERS };
+enum DayNight : uint8_t { DN_OFF, DN_DAY, DN_NIGHT };
+
+struct Table {
+  uint8_t version;
+  uint8_t players;
+  int16_t startLife;
+  int16_t life[MAXP];
+  uint8_t ctr[NCOUNTERS][MAXP];
+  uint8_t cmd[MAXP][MAXP];  // cmd[victim][source]
+  int8_t monarch, initiative;
+  uint8_t blessing;         // bitmask by seat
+  uint8_t dayNight;
+  int8_t turn, starter;
+  uint16_t round;
+  bool started;             // false until the setup flow finishes
+};
+
+struct Settings {
+  uint8_t version;
+  bool music;
+  uint8_t volume;  // 0..3
+  bool scanlines;
+  bool rotate;     // turn the screen to face the selected player
+};
+
+extern Table t;
+extern Settings settings;
+
+void newTable(uint8_t players, int16_t startLife);
+bool dead(int p);
+int alive();
+int nextAlive(int from);  // next living seat clockwise after `from`
+
+// Call before any change: starts a new undo batch if the last change was
+// more than BATCH_MS ago. Returns true when a new batch began.
+constexpr uint32_t BATCH_MS = 1500;
+bool beginChange();
+bool batchActive();
+void endBatch();  // close the current batch so the next change is its own undo step
+uint32_t lastChange();
+bool undo();
+void clearHistory();
+
+void load();
+void saveSettings();
+void update();  // persists the table once a batch settles
+
+}  // namespace game

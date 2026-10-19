@@ -106,5 +106,33 @@ local function coin()
   L.sheet("fx_coin", frames, { tags = { { "spin", 1, 12 }, { "heads", 13, 13 }, { "tails", 14, 14 } } })
 end
 
-burst(); sparkle(); coin()
+-- Flames for big swings (Balatro sets huge scores on fire): an 80x30 band
+-- that sits behind the number; seamless 8-frame loop, no outline.
+local function fire()
+  local W, H, N, frames = 80, 30, 8, {}
+  for k = 0, N - 1 do
+    local t = L.TAU * k / N
+    local img = L.image(W, H)
+    for x = 0, W - 1 do
+      local edge = 1 - ((x + 0.5 - W / 2) / (W / 2)) ^ 2           -- taper at the ends
+      local h = edge * (16 + 5 * math.sin(x * 0.37 + t) + 4 * math.sin(x * 0.93 - 2 * t)
+                        + 3 * math.sin(x * 0.17 + 3 * t))
+      for y = 0, H - 1 do
+        local up = H - 1 - y                                        -- height above the base
+        if up < h then
+          local v = 1 - up / h                                      -- 1 at the base, 0 at the tip
+          img:drawPixel(x, y, L.quant(v, { K.q, K.r, 34, 35, K.Y, K.J }, x, y, 0.8))
+        end
+      end
+      -- embers drifting off the tips
+      local ex = (x * 7 + k * 3) % 23
+      local ey = math.floor(H - 1 - h - 2 - ((k * 3 + x) % 6))
+      if ex == 0 and ey >= 0 then img:drawPixel(x, ey, 35) end
+    end
+    frames[#frames + 1] = { img = img, ms = 70 }
+  end
+  L.sheet("fx_fire", frames, { tags = { { "loop", 1, N } }, gif = true })
+end
+
+burst(); sparkle(); coin(); fire()
 print("fx ok")

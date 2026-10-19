@@ -252,6 +252,31 @@ local ICONS = {
     ".ewwwwwwwwwe.",
     "..ewwwwwwwe..",
     "...eeeeeee..." } },
+  -- added for multiplayer: more dice + audio toggles ------------------------
+  { "d4", {
+    "......w......", ".....wwl.....", ".....wwl.....", "....wwwll....", "....wwwll....",
+    "...wwwwwll...", "...wwwwwll...", "..wwwwwwwll..", "..wwwwwwwll..", ".wwwwwwwwwll.",
+    ".wwwwwwwwwll.", "wwwwwwwwwwwll", "mmmmmmmmmmmmm" } },
+  { "d8", {
+    "......w......", ".....wwl.....", "....wwwll....", "...wwwwlll...", "..wwwwwllll..",
+    ".wwwwwwlllll.", "wwwwwwwllllll", ".mmmmmmkkkkk.", "..mmmmmkkkk..", "...mmmmkkk...",
+    "....mmmkk....", ".....mmk.....", "......m......" } },
+  { "d10", {
+    "......w......", ".....www.....", "....wwwww....", "...wwwwwww...", "..wwwwwwwww..",
+    ".wwwwwwwwwww.", "lwwwwwwwwwwwl", ".llwwwwwwwll.", "..mllwwwllm..", "...mmllllm...",
+    "....mmmmm....", "......m......" } },
+  { "d12", {
+    "......w......", "....wwwww....", "..wwwwwwwww..", "wwwwwmmmwwwww", "wwwwmwwwmwwwl",
+    "wwwmwwwwwmwwl", "lwwmwwwwwmwll", "lwwwmwwwmwwll", ".lwwwmmmwwll.", ".llwwwwwwwll.",
+    "..lllwwwlll..", "....lllll...." } },
+  { "music", {
+    "....wwwwwwww.", "....wwwwwwww.", "....w......w.", "....w......w.", "....w......w.",
+    "....w......w.", "....w......w.", "..www....www.", ".wwwww..wwwww", ".wwwww..wwwww",
+    "..www....www." } },
+  { "sound", {
+    "......w......", ".....ww...w..", "....www....w.", "wwwwwww..w..w", "wwwwwww...w.w",
+    "wwwwwww...w.w", "wwwwwww...w.w", "wwwwwww..w..w", "....www....w.", ".....ww...w..",
+    "......w......" } },
 }
 
 -- Mana pips: shaded disc with a 7x7 symbol on top.
