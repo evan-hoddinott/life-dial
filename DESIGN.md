@@ -1,5 +1,8 @@
 # Life Dial — design
 
+> v2 interaction redesign (turnless overview, two-step commander damage,
+> button prompts): see [docs/UX_V2.md](docs/UX_V2.md).
+
 One M5Stack Dial sits in the middle of the table and tracks a whole pod of
 **2–8 players**. The round screen is the table: each player owns a *seat* on
 the ring, pointing at where they sit.
