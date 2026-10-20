@@ -6,11 +6,11 @@
 
 namespace game {
 
-static const uint8_t TABLE_VERSION = 1, SETTINGS_VERSION = 3;
+static const uint8_t TABLE_VERSION = 1, SETTINGS_VERSION = 4;
 static const int HIST = 24;
 
 Table t;
-static const Settings DEFAULT_SETTINGS = {SETTINGS_VERSION, false /*music*/, 2, true, 5, 2, false, audio::OUT_BUZZER, false, 0, HINTS_AUTO};
+static const Settings DEFAULT_SETTINGS = {SETTINGS_VERSION, false /*music*/, 2, true, 1, 2, false, audio::OUT_BUZZER, false, 0, HINTS_AUTO};
 Settings settings = DEFAULT_SETTINGS;
 
 static Table hist[HIST];

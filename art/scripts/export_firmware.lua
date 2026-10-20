@@ -113,6 +113,12 @@ sheet("fx_damage", "FX_DAMAGE")
 sheet("fx_heal", "FX_HEAL")
 sheet("fx_coin", "FX_COIN")
 sheet("fx_fire", "FX_FIRE")
+local co = sheet("callouts", "CALLOUTS")
+out:write("enum CalloutId {\n")
+for _, tg in ipairs(co) do out:write(("  CALLOUT_%s = %d,\n"):format(tg[1]:upper(), tg[2])) end
+out:write("};\n\n")
+sheet("summary_card", "SUMMARY_CARD")
+sheet("cracks", "CRACKS")
 -- full screens: art layer only (backgrounds come from the level maps)
 for _, s in ipairs({ { "screen_title", "ART_TITLE" }, { "screen_victory", "ART_VICTORY" },
                      { "screen_defeat", "ART_DEFEAT" } }) do

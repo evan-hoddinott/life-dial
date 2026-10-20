@@ -3,8 +3,9 @@
 // table, audio.* plays music and effects.
 //
 // Overview picks a player; PLAYER edits a focused counter. Commander damage
-// previews amount and source before DEAL. Press + turn = mult (x5 / x10).
-// Serial test harness (115200): "+n" "-n" turn, "*n" mult turn, "b" press, "B" hold,
+// previews amount and source before DEAL. HOLD unlocks the PLAYER hand;
+// its MULT chip sets the editing step (x1 / x5 / x10).
+// Serial test harness (115200): "+n" "-n" turn, "*n" turn, "b" press, "B" hold,
 // "t x y" tap (device px), "d" dump framebuffer, "s" print state.
 #include <M5Dial.h>
 
@@ -30,13 +31,12 @@ static const int ENC_DIR = 1;       // clockwise = up
 
 struct Input {
   int turn = 0;
-  bool mult = false;  // turned while the knob was held down: steps are xN
   bool press = false, hold = false, tap = false;
   int tx = 0, ty = 0;  // native (120px) coords
   bool dump = false, state = false;
 };
 
-static bool btnDown = false, holdFired = false, btnTurned = false;
+static bool btnDown = false, holdFired = false;
 static uint32_t btnAt = 0;
 static bool touchDown = false;
 static int touchX0, touchY0, touchX, touchY;
@@ -76,10 +76,7 @@ static void pollSerial(Input &in) {
     switch (serBuf[0]) {
       case '+': in.turn += serBuf[1] ? atoi(serBuf + 1) : 1; break;
       case '-': in.turn -= serBuf[1] ? atoi(serBuf + 1) : 1; break;
-      case '*':
-        in.turn += atoi(serBuf + 1) * game::settings.multStep;
-        in.mult = true;
-        break;
+      case '*': in.turn += atoi(serBuf + 1); break;
       case 'b': in.press = true; break;
       case 'B': in.hold = true; break;
       case 't': {
@@ -105,27 +102,16 @@ static Input pollInput() {
   if (b && !btnDown) {
     btnAt = now;
     holdFired = false;
-    btnTurned = false;
   }
 
-  // Turning while the knob is pressed is Balatro "mult": every click counts
-  // x5 (or x10). Pressing then turning cancels the press/hold.
   int steps = encoder::read();
-  if (steps) {
-    int s = steps * ENC_DIR * (game::settings.knobReverse ? -1 : 1);
-    if (b) {
-      btnTurned = true;
-      in.mult = true;
-      s *= game::settings.multStep;
-    }
-    in.turn += s;
-  }
+  in.turn += steps * ENC_DIR * (game::settings.knobReverse ? -1 : 1);
 
-  if (b && !holdFired && !btnTurned && now - btnAt > 700) {
+  if (b && !holdFired && now - btnAt > 700) {
     in.hold = true;
     holdFired = true;
   }
-  if (!b && btnDown && !holdFired && !btnTurned && now - btnAt > 20) in.press = true;
+  if (!b && btnDown && !holdFired && now - btnAt > 20) in.press = true;
   btnDown = b;
 
   int x, y;
@@ -168,6 +154,8 @@ static int sel = 0;              // selected seat
 static int shown[game::MAXP];    // rolling life display
 static uint32_t rollAt = 0;
 static int focus = -1;  // -1 = life, otherwise game::Counter
+static bool pickMode = false;
+static int pickCursor = 1;  // hand slot; commander damage on each unlock
 static int cmdAmount = 1, cmdSrc = -1;
 static int8_t lastCmdSrc[game::MAXP];
 static int swordSeat = -1;
@@ -189,7 +177,7 @@ static bool victoryShown = false;
 static bool idleFor(uint32_t ms) { return (int32_t)(millis() - lastInputAt) > (int32_t)ms; }
 
 static void go(Screen s) {
-  if (screen != s) { game::endBatch(); tipDismissed = false; }
+  if (screen != s) { game::endBatch(); tipDismissed = false; pickMode = false; }
   screen = s;
   screenAt = millis();
   lastInputAt = screenAt;
@@ -214,11 +202,6 @@ static void initRemaps() {
 }
 
 // Cached mockup geometry; no trigonometry while drawing seat or menu rings.
-static void seatPos(int i, int n, int, int &x, int &y) {
-  ui::Point p = ui::seatPos(i, n);
-  x = p.x;
-  y = p.y;
-}
 static int seatAt(int x, int y, int n) { return ui::seatHit(x, y, n); }
 static bool inCenter(const Input &in, int r = 30) {
   return (in.tx - 60) * (in.tx - 60) + (in.ty - 60) * (in.ty - 60) < r * r;
@@ -251,23 +234,18 @@ static void drawFx(int cx, int cy) {
     blit(FX_HEAL[(dt / 80) % FX_HEAL_N], FX_HEAL_W, FX_HEAL_H, cx - 32, cy - 32, 2, healRemap);
 }
 
-// Balatro's red "mult" chip, shown while the knob is held and turned.
-static uint32_t multAt = 0;
-static bool multVisible() {
-  uint32_t now = millis();
-  return (btnDown && (btnTurned || now - btnAt > 150) && !holdFired) || (multAt && now - multAt < 700);
-}
+// Balatro's red step badge stays visible while an editing multiplier is set.
+static bool multVisible() { return game::settings.multStep > 1; }
 static void drawMultChip(int x, int y) {
   char buf[6];
   snprintf(buf, sizeof buf, "X%d", game::settings.multStep);
   int w = textWidth(buf) + 4, h = 12;
-  int lift = popLift(millis() - multAt, 3);
   for (int j = -1; j <= h; ++j)
     for (int i = -1; i <= w; ++i) {
       bool corner = (i <= 0 || i >= w - 1) && (j <= 0 || j >= h - 1);
-      if (!corner) px(x + i, y + j + lift, (i < 0 || j < 0 || i >= w || j >= h) ? OUTLINE : (j >= h - 3 ? 10 : 11));
+      if (!corner) px(x + i, y + j, (i < 0 || j < 0 || i >= w || j >= h) ? OUTLINE : (j >= h - 3 ? 10 : 11));
     }
-  text(buf, x + 2, y + 1 + lift);
+  text(buf, x + 2, y + 1);
 }
 
 static const uint8_t *flashRemap(const uint8_t *normal) {
@@ -407,7 +385,8 @@ static void drawRing(const RingItem *items, int n, int cur, const uint8_t *) {
     ui::chipIcon(ui::menuPos(i, n), n >= 10 ? 8 : 9, items[i].icon, i == cur,
                  items[i].remap, ringMovedAt, game::settings.hints == game::HINTS_OFF ? millis() : lastInputAt, i);
   // Icon fits between the top chip and the label at y=58.
-  icon(items[cur].icon, 44, 26, 2, items[cur].remap);
+  if (n == 6 || n == 10) ui::menuIcon(items[cur].icon, items[cur].remap);
+  else icon(items[cur].icon, 44, 26, 2, items[cur].remap);
 }
 
 // Shared ring-menu input: returns index activated, or -1.
@@ -624,9 +603,10 @@ static void drawTip(uint8_t bit) {
   if (!tipVisible(bit)) return;
   static const char *keys[] = {"TURN", "PRESS", "TAP"};
   static const char *overview[] = {"PICK", "OPEN", "A SEAT"};
-  static const char *player[] = {"CHANGE", "DONE", "BUTTONS"};
+  static const char *playerKeys[] = {"TURN", "HOLD", "PRESS"};
+  static const char *player[] = {"LIFE", "MORE", "DONE"};
   static const char *source[] = {"PICK", "DEAL"};
-  ui::tooltip(keys, bit == TIP_OVERVIEW ? overview : bit == TIP_PLAYER ? player : source,
+  ui::tooltip(bit == TIP_PLAYER ? playerKeys : keys, bit == TIP_OVERVIEW ? overview : bit == TIP_PLAYER ? player : source,
               bit == TIP_SOURCE ? 2 : 3);
 }
 static void openPlayer() {
@@ -690,49 +670,86 @@ static void toggleHolder(int8_t &holder) {
   if (taking) { fxHealAt = millis(); healRemap = REMAP_SPARK_GOLD; shake(3, 250); }
   ringMovedAt = millis();
 }
+// Touch and PICK presses use exactly the same hand actions.
+static void activateHand(int slot) {
+  switch (slot) {
+    case 0: game::endBatch(); focus = -1; pickMode = false; ringMovedAt = millis(); break;
+    case 1:
+      cmdAmount = 1;
+      cmdSrc = lastCmdSrc[sel];
+      if (cmdSrc < 0 || cmdSrc == sel || cmdSrc >= t.players) cmdSrc = (sel + 1) % t.players;
+      go(CMDR_AMOUNT);
+      break;
+    case 2: game::endBatch(); focus = game::POISON; pickMode = false; ringMovedAt = millis(); break;
+    case 3: go(OVERVIEW); break;
+    case 4:
+      game::endBatch();
+      game::settings.multStep = game::settings.multStep == 1 ? 5 : game::settings.multStep == 5 ? 10 : 1;
+      game::saveSettings();
+      ringMovedAt = millis();
+      audio::sfx(audio::SFX_TOGGLE_ON);
+      break;
+    case 5: toggleHolder(t.monarch); break;
+    case 6: go(MORE); break;
+  }
+}
 static void screenPlayer(const Input &raw) {
   uint32_t now = millis();
   Input in = tipInput(TIP_PLAYER, raw) ? Input{} : raw;
   audio::setMood(t.life[sel] <= 5 ? 1 : 0);
   if (in.turn || in.tap || in.press || in.hold) lastInputAt = now;
-  if (in.press || in.hold || (!tipVisible(TIP_PLAYER) && idleFor(6000))) {
-    go(OVERVIEW);
-    return;
-  }
-  if (in.turn) {
-    if (focus < 0) changeLife(sel, constrain((int)t.life[sel] + in.turn, -32768, 32767) - t.life[sel]);
-    else {
-      uint8_t &v = t.ctr[focus][sel];
-      int nv = constrain((int)v + in.turn, 0, 99);
-      if (nv != v) {
-        if (game::beginChange()) streak = 0;
-        if (sgn(in.turn) != streakDir) streak = 0;
-        streakDir = sgn(in.turn);
-        v = nv;
-        popAt = now;
-        popDir = focus == game::POISON ? -sgn(in.turn) : sgn(in.turn);
-        audio::sfx(in.turn > 0 ? audio::SFX_STEP_UP : audio::SFX_STEP_DOWN, streak++);
-        if (focus == game::POISON && in.turn > 0) shake(1.5f + v * 0.3f, 200);
-        checkEliminations();
-      }
+  if (in.hold || (!tipVisible(TIP_PLAYER) && idleFor(6000))) {
+    game::endBatch();
+    if (pickMode) {
+      pickMode = false;
+      lastInputAt = now;  // start a fresh EDIT idle period
+    } else if (in.hold) {
+      pickMode = true;
+      pickCursor = 1;
+      ringMovedAt = now;
+      audio::sfx(audio::SFX_SELECT);
+    } else {
+      go(OVERVIEW);
+      return;
     }
+  }
+  if (in.press) {
+    if (!pickMode) { go(OVERVIEW); return; }
+    activateHand(pickCursor);
     if (screen != PLAYER) return;
   }
+  if (in.turn) {
+    if (pickMode) {
+      pickCursor = ((pickCursor + in.turn) % 7 + 7) % 7;
+      ringMovedAt = now;
+      audio::sfx(audio::SFX_MOVE);
+    } else {
+      int delta = in.turn * game::settings.multStep;
+      if (focus < 0) changeLife(sel, constrain((int)t.life[sel] + delta, -32768, 32767) - t.life[sel]);
+      else {
+        uint8_t &v = t.ctr[focus][sel];
+        int nv = constrain((int)v + delta, 0, 99);
+        if (nv != v) {
+          if (game::beginChange()) streak = 0;
+          if (sgn(delta) != streakDir) streak = 0;
+          streakDir = sgn(delta);
+          v = nv;
+          popAt = now;
+          popDir = focus == game::POISON ? -sgn(delta) : sgn(delta);
+          audio::sfx(delta > 0 ? audio::SFX_STEP_UP : audio::SFX_STEP_DOWN, streak++);
+          if (focus == game::POISON && delta > 0) shake(1.5f + v * 0.3f, 200);
+          checkEliminations();
+        }
+      }
+      if (screen != PLAYER) return;
+    }
+  }
   if (in.tap) {
-    int hit = ui::handHit(in.tx, in.ty, focusedChip());
-    switch (hit) {
-      case 0: game::endBatch(); focus = -1; ringMovedAt = now; break;
-      case 1:
-        cmdAmount = 1;
-        cmdSrc = lastCmdSrc[sel];
-        if (cmdSrc < 0 || cmdSrc == sel || cmdSrc >= t.players) cmdSrc = (sel + 1) % t.players;
-        go(CMDR_AMOUNT);
-        return;
-      case 2: game::endBatch(); focus = game::POISON; ringMovedAt = now; break;
-      case 3: go(OVERVIEW); return;
-      case 4: toggleHolder(t.monarch); break;
-      case 5: toggleHolder(t.initiative); break;
-      case 6: go(MORE); return;
+    int hit = ui::handHit(in.tx, in.ty, pickMode ? pickCursor : focusedChip());
+    if (hit >= 0) {
+      if (pickMode) pickCursor = hit;
+      activateHand(hit);
+      if (screen != PLAYER) return;
     }
   }
   bgSeat(sel);
@@ -742,49 +759,63 @@ static void screenPlayer(const Input &raw) {
     seatLabel(sel, 69, 11);
   }
   int v = focus < 0 ? t.life[sel] : t.ctr[focus][sel];
-  int y = 22 + popLift(now - popAt, 3);
-  if (focus < 0) lifeJuice(y);
+  int y = 22 + (pickMode ? 0 : popLift(now - popAt, 3));
+  if (focus < 0 && !pickMode) lifeJuice(y);
   const uint8_t *rm = focus == game::POISON ? REMAP_GREEN : nullptr;
-  ui::number(v, y, flashRemap(rm), 55);
-  ui::chevrons(v, y, 55);
-  if (focus < 0 && batchSeat == sel && game::batchActive() && batchDelta) {
+  ui::number(v, y, pickMode ? REMAP_DESAT : flashRemap(rm), 55);
+  if (!pickMode) ui::chevrons(v, y, 55);
+  if (pickMode) ui::hint("TURN", "PICK", 60);
+  else if (focus < 0 && batchSeat == sel && game::batchActive() && batchDelta) {
     char delta[12];
     snprintf(delta, sizeof delta, "%+d", batchDelta);
     textC(delta, multVisible() ? 44 : 60, 61, 1, batchDelta < 0 ? REMAP_RED : REMAP_GREEN);
   }
-  if (multVisible()) drawMultChip(64, 61);
-  const int icons[] = {ICON_LIFE, ICON_CMD_DAMAGE, ICON_POISON, ICON_BACK, ICON_MONARCH, ICON_INITIATIVE, ICON_MORE};
+  if (multVisible()) {
+    if (pickMode) {
+      char label[6];
+      snprintf(label, sizeof label, "X%d", game::settings.multStep);
+      drawMultChip(60 - (textWidth(label) + 4) / 2, 76);
+    } else drawMultChip(64, 61);
+  }
+  const int icons[] = {ICON_LIFE, ICON_CMD_DAMAGE, ICON_POISON, ICON_BACK, -1, ICON_MONARCH, ICON_MORE};
   for (int i = 0; i < 7; ++i) {
-    const uint8_t *remap = ((i == 4 && t.monarch != sel) || (i == 5 && t.initiative != sel)) ? REMAP_DESAT : nullptr;
-    bool chosen = i == focusedChip();
-    ui::chipIcon(ui::handPos(i, chosen), 8, icons[i], chosen, remap, ringMovedAt, game::settings.hints == game::HINTS_OFF ? now : lastInputAt, i);
+    const uint8_t *remap = i == 5 && t.monarch != sel ? REMAP_DESAT : nullptr;
+    bool chosen = i == (pickMode ? pickCursor : focusedChip());
+    ui::Point p = ui::handPos(i, chosen);
+    if (i == 4) ui::multChip(p, game::settings.multStep, chosen, pickMode, ringMovedAt);
+    else ui::chipIcon(p, 8, icons[i], chosen, remap, ringMovedAt,
+                      game::settings.hints == game::HINTS_OFF ? now : lastInputAt, i, false, pickMode);
   }
   drawTip(TIP_PLAYER);
 }
 
-// MORE counters return to the same PLAYER with that counter focused.
+// MORE has six slots, with BACK at index three (six o'clock).
+enum MItem { M_ENERGY, M_EXP, M_RAD, M_BACK, M_BLESSING, M_INITIATIVE, M_N };
 static int moreSel = 0;
 static void screenMore(const Input &in) {
-  RingItem items[5] = {{ICON_ENERGY, nullptr}, {ICON_EXPERIENCE, nullptr}, {ICON_BACK, nullptr},
-                       {ICON_RAD, nullptr}, {ICON_CITY_BLESSING, (t.blessing & (1 << sel)) ? nullptr : REMAP_DESAT}};
+  RingItem items[M_N] = {{ICON_ENERGY, nullptr}, {ICON_EXPERIENCE, nullptr}, {ICON_RAD, nullptr},
+                        {ICON_BACK, nullptr}, {ICON_CITY_BLESSING, (t.blessing & (1 << sel)) ? nullptr : REMAP_DESAT},
+                        {ICON_INITIATIVE, t.initiative == sel ? nullptr : REMAP_DESAT}};
   if (in.hold) { go(PLAYER); return; }
-  int act = ringInput(in, 5, moreSel);
+  int act = ringInput(in, M_N, moreSel);
   if (act >= 0) {
-    if (act == 4) {
+    if (act == M_BLESSING) {
       game::endBatch();
       game::beginChange();
       t.blessing ^= 1 << sel;
       game::endBatch();
       audio::sfx((t.blessing & (1 << sel)) ? audio::SFX_TOGGLE_ON : audio::SFX_TOGGLE_OFF);
-    } else if (act != 2) {
-      focus = act == 0 ? game::ENERGY : act == 1 ? game::EXPERIENCE : game::RAD;
+    } else if (act == M_INITIATIVE) {
+      toggleHolder(t.initiative);
+    } else if (act != M_BACK) {
+      focus = act == M_ENERGY ? game::ENERGY : act == M_EXP ? game::EXPERIENCE : game::RAD;
     }
     go(PLAYER);
     return;
   }
   bgSeat(sel);
-  drawRing(items, 5, moreSel, seatRamp(sel));
-  static const char *names[] = {"ENERGY", "EXPERIENCE", "BACK", "RAD", "BLESSING"};
+  drawRing(items, M_N, moreSel, seatRamp(sel));
+  static const char *names[] = {"ENERGY", "EXPERIENCE", "RAD", "BACK", "BLESSING", "INITIATIVE"};
   textC(names[moreSel], 60, 58);
 }
 
@@ -794,7 +825,7 @@ static void screenCmdrAmount(const Input &in) {
   audio::setMood(1);
   if (in.hold) { go(PLAYER); return; }
   if (in.turn) {
-    cmdAmount = constrain(cmdAmount + in.turn, 1, 99);
+    cmdAmount = constrain(cmdAmount + in.turn * game::settings.multStep, 1, 99);
     audio::sfx(audio::SFX_MOVE);
   }
   if (in.press || (in.tap && ui::pillHit(in.tx, in.ty, 97, "NEXT"))) {
@@ -806,6 +837,7 @@ static void screenCmdrAmount(const Input &in) {
   seatLabel(sel, 69, 13);
   ui::number(cmdAmount, 32, REMAP_RED);
   ui::chevrons(cmdAmount, 32);
+  if (multVisible()) drawMultChip(60 + numberWidth(cmdAmount, MD) / 2 + 2, 54);
   char before[8], after[8];
   snprintf(before, sizeof before, "%d", t.life[sel]);
   snprintf(after, sizeof after, "%d", max(-32768, (int)t.life[sel] - cmdAmount));
@@ -965,7 +997,7 @@ static void screenTMenu(const Input &in) {
 
 // Settings ----------------------------------------------------------------------
 
-enum SItem { S_MUSIC, S_VOLUME, S_OUTPUT, S_MULT, S_BRIGHT, S_BACK, S_CRT, S_KNOB, S_CONTROLS, S_RESET, S_HINTS, S_N };
+enum SItem { S_MUSIC, S_VOLUME, S_OUTPUT, S_BRIGHT, S_CRT, S_BACK, S_KNOB, S_CONTROLS, S_RESET, S_HINTS, S_N };
 static int sSel = 0;
 static uint32_t resetArmedAt = 0;
 static const uint8_t BRIGHTNESS[4] = {50, 100, 160, 230};
@@ -983,8 +1015,8 @@ static void screenSettings(const Input &in) {
   auto &st = game::settings;
   RingItem items[S_N] = {
       {ICON_MUSIC, st.music ? nullptr : REMAP_DESAT}, {ICON_SOUND, st.volume ? nullptr : REMAP_DESAT},
-      {ICON_MUSIC, REMAP_GOLD}, {ICON_ENERGY, REMAP_BOLT_RED}, {ICON_DAY, nullptr}, {ICON_BACK, nullptr},
-      {ICON_SETTINGS, st.scanlines ? nullptr : REMAP_DESAT}, {ICON_REWIND, nullptr},
+      {ICON_MUSIC, REMAP_GOLD}, {ICON_DAY, nullptr},
+      {ICON_SETTINGS, st.scanlines ? nullptr : REMAP_DESAT}, {ICON_BACK, nullptr}, {ICON_REWIND, nullptr},
       {ICON_PLAYER, nullptr}, {ICON_DEFEATED, nullptr}, {ICON_MORE, nullptr},
   };
   if (in.hold || idleFor(20000)) { go(TMENU); return; }
@@ -1000,7 +1032,6 @@ static void screenSettings(const Input &in) {
         st.output = st.output == audio::OUT_BUZZER ? audio::OUT_SOFT
                     : st.output == audio::OUT_SOFT ? audio::OUT_SYNTH : audio::OUT_BUZZER;
         break;
-      case S_MULT: st.multStep = st.multStep == 5 ? 10 : 5; break;
       case S_BRIGHT: st.brightness = (st.brightness + 1) % 4; break;
       case S_CRT: on = st.scanlines = !st.scanlines; break;
       case S_KNOB: st.knobReverse = !st.knobReverse; break;
@@ -1025,26 +1056,25 @@ static void screenSettings(const Input &in) {
   }
   levels(SWIRL_LV[(millis() / 100) % 24], STEPS_TITLE, 29);
   drawRing(items, S_N, sSel, RAMP_B);
-  static const char *names[S_N] = {"MUSIC", "VOLUME", "SPEAKER", "MULT STEP", "BRIGHTNESS", "BACK",
-                                  "CRT LINES", "KNOB DIR", "CONTROLS", "RESET", "HINTS"};
+  static const char *names[S_N] = {"MUSIC", "VOLUME", "SPEAKER", "BRIGHTNESS", "CRT LINES", "BACK",
+                                  "KNOB DIR", "CONTROLS", "RESET", "HINTS"};
   char sub[16] = "";
   switch (sSel) {
     case S_MUSIC: snprintf(sub, sizeof sub, "%s", st.music ? "ON" : "OFF"); break;
     case S_VOLUME: snprintf(sub, sizeof sub, st.volume ? "%d/3" : "MUTE", st.volume); break;
     case S_OUTPUT:
-      snprintf(sub, sizeof sub, "%s", st.output == audio::OUT_SYNTH ? "UNIT SYNTH" : st.output == audio::OUT_SOFT ? "SOFT" : "CLASSIC");
+      snprintf(sub, sizeof sub, "%s", st.output == audio::OUT_SYNTH ? "SYNTH" : st.output == audio::OUT_SOFT ? "SOFT" : "CLASSIC");
       break;
-    case S_MULT: snprintf(sub, sizeof sub, "X%d", st.multStep); break;
     case S_BRIGHT: snprintf(sub, sizeof sub, "%d/4", st.brightness + 1); break;
     case S_CRT: snprintf(sub, sizeof sub, "%s", st.scanlines ? "ON" : "OFF"); break;
     case S_KNOB: snprintf(sub, sizeof sub, "%s", st.knobReverse ? "REVERSED" : "NORMAL"); break;
-    case S_CONTROLS: snprintf(sub, sizeof sub, "HOW TO PLAY"); break;
+    case S_CONTROLS: snprintf(sub, sizeof sub, "HELP"); break;
     case S_HINTS: snprintf(sub, sizeof sub, "%s", st.hints == game::HINTS_AUTO ? "AUTO" : st.hints == game::HINTS_ON ? "ON" : "OFF"); break;
     case S_RESET: snprintf(sub, sizeof sub, "%s", resetArmedAt && millis() - resetArmedAt < 3000 ? "AGAIN?" : "DEFAULTS"); break;
     default: break;
   }
   textC(names[sSel], 60, 58);
-  if (sub[0]) textC(sub, 60, 70, 1, sSel == S_MULT ? REMAP_RED : REMAP_GOLD);
+  if (sub[0]) textC(sub, 60, 70, 1, REMAP_GOLD);
 }
 static void screenControls(const Input &in) {
   if (in.press || in.hold || (in.tap && ui::pillHit(in.tx, in.ty, 97, "GOT IT"))) {
@@ -1059,11 +1089,8 @@ static void screenControls(const Input &in) {
   textC("CONTROLS", 60, 11, 1, REMAP_GOLD);
   ui::hint("TURN", "CHANGE", 24);
   ui::hint("PRESS", "OK", 37);
-  ui::hint("HOLD", "BACK/MENU", 50);
-  char mult[6];
-  snprintf(mult, sizeof mult, "X%d", game::settings.multStep);
-  ui::hint("HOLD+TURN", mult, 63);
-  ui::hint("TAP", "BUTTONS", 76);
+  ui::hint("HOLD", "MORE", 50);
+  ui::hint("TAP", "BUTTONS", 63);
   ui::pill("GOT IT", 97, 35, 34);
 }
 
@@ -1335,7 +1362,6 @@ static void drawScreen(const Input &in) {
 void loop() {
   Input in = pollInput();
   uint32_t now = millis();
-  if (in.mult) multAt = now;
   if (in.tap) ui::touch(in.tx, in.ty, now);
   if (in.turn || in.tap || in.press || in.hold) lastInputAt = now;
   audio::update();
@@ -1359,11 +1385,11 @@ void loop() {
   if (in.state)
     Serial.printf("state screen=%s players=%d sel=%d cursor=%d focus=%s cmdr_amount=%d cmdr_source=%d "
                   "turn=%d round=%d life=%d,%d,%d,%d,%d,%d,%d,%d poison=%d monarch=%d alive=%d fps=%.1f "
-                  "hints=%d tipsSeen=%d tipDismissed=%d\n",
+                  "hints=%d tipsSeen=%d tipDismissed=%d pick=%d pick_cursor=%d mult=%d\n",
                   SCREEN_NAMES[screen], t.players, sel, sel,
                   focus < 0 ? "life" : focus == game::POISON ? "poison" : focus == game::ENERGY ? "energy" :
                   focus == game::EXPERIENCE ? "experience" : "rad", cmdAmount, cmdSrc,
                   t.turn, t.round, t.life[0], t.life[1], t.life[2], t.life[3], t.life[4], t.life[5],
                   t.life[6], t.life[7], t.ctr[game::POISON][sel], t.monarch, game::alive(), fps,
-                  game::settings.hints, game::settings.tipsSeen, tipDismissed);
+                  game::settings.hints, game::settings.tipsSeen, tipDismissed, pickMode, pickCursor, game::settings.multStep);
 }

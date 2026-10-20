@@ -1,0 +1,78 @@
+{ "frames": [
+   {
+    "filename": "callouts 0.aseprite",
+    "frame": { "x": 0, "y": 0, "w": 72, "h": 30 },
+    "rotated": false,
+    "trimmed": false,
+    "spriteSourceSize": { "x": 0, "y": 0, "w": 72, "h": 30 },
+    "sourceSize": { "w": 72, "h": 30 },
+    "duration": 100
+   },
+   {
+    "filename": "callouts 1.aseprite",
+    "frame": { "x": 72, "y": 0, "w": 72, "h": 30 },
+    "rotated": false,
+    "trimmed": false,
+    "spriteSourceSize": { "x": 0, "y": 0, "w": 72, "h": 30 },
+    "sourceSize": { "w": 72, "h": 30 },
+    "duration": 100
+   },
+   {
+    "filename": "callouts 2.aseprite",
+    "frame": { "x": 0, "y": 30, "w": 72, "h": 30 },
+    "rotated": false,
+    "trimmed": false,
+    "spriteSourceSize": { "x": 0, "y": 0, "w": 72, "h": 30 },
+    "sourceSize": { "w": 72, "h": 30 },
+    "duration": 100
+   },
+   {
+    "filename": "callouts 3.aseprite",
+    "frame": { "x": 72, "y": 30, "w": 72, "h": 30 },
+    "rotated": false,
+    "trimmed": false,
+    "spriteSourceSize": { "x": 0, "y": 0, "w": 72, "h": 30 },
+    "sourceSize": { "w": 72, "h": 30 },
+    "duration": 100
+   },
+   {
+    "filename": "callouts 4.aseprite",
+    "frame": { "x": 0, "y": 60, "w": 72, "h": 30 },
+    "rotated": false,
+    "trimmed": false,
+    "spriteSourceSize": { "x": 0, "y": 0, "w": 72, "h": 30 },
+    "sourceSize": { "w": 72, "h": 30 },
+    "duration": 100
+   },
+   {
+    "filename": "callouts 5.aseprite",
+    "frame": { "x": 72, "y": 60, "w": 72, "h": 30 },
+    "rotated": false,
+    "trimmed": false,
+    "spriteSourceSize": { "x": 0, "y": 0, "w": 72, "h": 30 },
+    "sourceSize": { "w": 72, "h": 30 },
+    "duration": 100
+   }
+ ],
+ "meta": {
+  "app": "http://www.aseprite.org/",
+  "version": "1.x-b3e34ac-dev",
+  "image": "callouts.png",
+  "format": "I8",
+  "size": { "w": 144, "h": 90 },
+  "scale": "1",
+  "frameTags": [
+   { "name": "ouch", "from": 0, "to": 0, "direction": "forward", "color": "#000000ff" },
+   { "name": "lethal", "from": 1, "to": 1, "direction": "forward", "color": "#000000ff" },
+   { "name": "saved", "from": 2, "to": 2, "direction": "forward", "color": "#000000ff" },
+   { "name": "crown", "from": 3, "to": 3, "direction": "forward", "color": "#000000ff" },
+   { "name": "nat20", "from": 4, "to": 4, "direction": "forward", "color": "#000000ff" },
+   { "name": "oof", "from": 5, "to": 5, "direction": "forward", "color": "#000000ff" }
+  ],
+  "layers": [
+   { "name": "callouts", "opacity": 255, "blendMode": "normal" }
+  ],
+  "slices": [
+  ]
+ }
+}

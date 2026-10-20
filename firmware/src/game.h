@@ -29,7 +29,7 @@ struct Settings {
   bool music;
   uint8_t volume;  // 0..3
   bool scanlines;
-  uint8_t multStep;  // life per click while the knob is held: 5 or 10
+  uint8_t multStep;  // editing step selected by the PLAYER hand: 1, 5 or 10
   uint8_t brightness;  // 0..3
   bool knobReverse;
   uint8_t output;    // audio::Output

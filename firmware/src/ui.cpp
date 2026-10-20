@@ -8,7 +8,7 @@
 namespace ui {
 using namespace gfx;
 static const int RING = 43, MENU_RING = 42;
-static Point seats[9][8], menus[12][11], hand[2][7];
+static Point seats[9][8], menus[11][10], hand[2][7];
 static uint32_t touchAt = 0;
 static Point finger = {-99, -99};
 
@@ -19,12 +19,9 @@ static Point polar(float angle, int radius) {
 void init() {
   for (int n = 2; n <= 8; ++n)
     for (int i = 0; i < n; ++i) seats[n][i] = polar(-M_PI / 2 + (i + 0.5f) * 2 * M_PI / n, RING);
-  for (int n = 2; n <= 11; ++n)
+  for (int n = 2; n <= 10; ++n)
     for (int i = 0; i < n; ++i) {
-      // Five-item MORE ring: the middle item is BACK, exactly at six o'clock.
-      float a = n == 5 ? (-54 + i * 72) * M_PI / 180 : -M_PI / 2 + i * 2 * M_PI / n;
-      // Eleven settings retain BACK at index five (six o'clock).
-      if (n == 11) a = (i <= 5 ? -90 + i * 36 : 90 + (i - 5) * 30) * M_PI / 180;
+      float a = -M_PI / 2 + i * 2 * M_PI / n;
       menus[n][i] = polar(a, MENU_RING);
     }
   for (int f = 0; f < 2; ++f)
@@ -76,15 +73,56 @@ void chip(Point p, int r, const uint8_t *ramp, bool gold, bool flat) {
   fillCircle(p.x - 1, p.y - 1, r - 3, flat ? (uint8_t)GRAY : ramp[2]);
 }
 void chipIcon(Point p, int r, int id, bool gold, const uint8_t *remap,
-              uint32_t movedAt, uint32_t idleAt, int phase, bool flat) {
+              uint32_t movedAt, uint32_t idleAt, int phase, bool flat, bool bright) {
   const uint8_t *ramp = id == ICON_BACK ? seatRamp(5) : gold ? RAMP_W : nullptr;
   static const uint8_t neutral[5] = {DARK, MID, GRAY, LIGHT, PALE};
-  chip(p, r, ramp ? ramp : neutral, gold, flat);
+  static const uint8_t lit[5] = {DARK, GRAY, LIGHT, PALE, CREAM};
+  chip(p, r, ramp ? ramp : bright ? lit : neutral, gold, flat);
   uint32_t now = millis();
   bool bounce = (gold && movedAt && now - movedAt < 240) ||
                 (!flat && (int32_t)(now - idleAt) > 3000 && (now / 300) % 12 == (unsigned)phase);
   // Only the glyph bounces, inside its chip's fixed footprint.
   icon(id, p.x - 8, p.y - 8 + (bounce ? -1 : 0), 1, flat ? REMAP_GRAY : remap);
+}
+void menuIcon(int id, const uint8_t *remap) {
+  // A 24px icon fits between the top chip and the centre label at y=58.
+  for (int y = 0; y < 24; ++y)
+    for (int x = 0; x < 24; ++x) {
+      uint8_t c = ICONS[id][(y * ICONS_H / 24) * ICONS_W + x * ICONS_W / 24];
+      if (c) px(48 + x, 32 + y, remap ? remap[c] : c);
+    }
+}
+void multChip(Point p, int step, bool gold, bool bright, uint32_t movedAt) {
+  static const uint8_t red[5] = {9, 11, 12, 13, 13}, lit[5] = {9, 12, 13, 13, 13};
+  chip(p, 8, bright ? lit : red, gold);
+  const char *label = step == 10 ? "X10" : step == 5 ? "X5" : "X1";
+  // Trim each glyph to its ink so X10 fits without losing the narrow 1.
+  uint8_t pixels[19 * FONT_H] = {};
+  int w = 0;
+  for (int i = 0; label[i]; ++i) {
+    const uint8_t *glyph = FONT[strchr(FONT_CHARS, label[i]) - FONT_CHARS];
+    int left = FONT_W, right = 0;
+    for (int y = 0; y < FONT_H; ++y)
+      for (int x = 0; x < FONT_W; ++x)
+        if (glyph[y * FONT_W + x] >= LIGHT) { left = min(left, x); right = max(right, x); }
+    for (int y = 0; y < FONT_H; ++y)
+      for (int x = left; x <= right; ++x) {
+        uint8_t c = glyph[y * FONT_W + x];
+        if (c >= LIGHT) pixels[y * 19 + w + x - left] = c;
+      }
+    w += right - left + 2;
+  }
+  --w;
+  int bounce = gold && movedAt && millis() - movedAt < 240 ? -1 : 0;
+  int x0 = p.x - w / 2, y0 = p.y - 4 + bounce;
+  for (int y = 0; y < FONT_H; ++y)
+    for (int x = 0; x < w; ++x)
+      if (pixels[y * 19 + x])
+        for (int dy = -1; dy <= 1; ++dy)
+          for (int dx = -1; dx <= 1; ++dx) px(x0 + x + dx, y0 + y + dy, OUTLINE);
+  for (int y = 0; y < FONT_H; ++y)
+    for (int x = 0; x < w; ++x)
+      if (pixels[y * 19 + x]) px(x0 + x, y0 + y, pixels[y * 19 + x]);
 }
 static void rect(int x, int y, int w, int h, uint8_t c) {
   for (int j = 0; j < h; ++j)

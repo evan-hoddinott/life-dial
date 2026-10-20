@@ -15,7 +15,9 @@ void touch(int x, int y, uint32_t now);
 void ripple(uint32_t now);
 void chip(Point p, int r, const uint8_t *ramp, bool gold = false, bool flat = false);
 void chipIcon(Point p, int r, int id, bool gold, const uint8_t *remap,
-              uint32_t movedAt, uint32_t idleAt, int phase, bool flat = false);
+              uint32_t movedAt, uint32_t idleAt, int phase, bool flat = false, bool bright = false);
+void menuIcon(int id, const uint8_t *remap = nullptr);
+void multChip(Point p, int step, bool gold, bool bright, uint32_t movedAt);
 void pill(const char *label, int cy, uint8_t fill, uint8_t shade, int width = 0, bool flat = false);
 bool pillHit(int x, int y, int cy, const char *label, int width = 0);
 void hint(const char *key, const char *word, int y, int x = -1);
