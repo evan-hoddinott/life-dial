@@ -1,15 +1,16 @@
 #include "game.h"
+#include "audio.h"
 
 #include <Arduino.h>
 #include <Preferences.h>
 
 namespace game {
 
-static const uint8_t TABLE_VERSION = 1, SETTINGS_VERSION = 2;
+static const uint8_t TABLE_VERSION = 1, SETTINGS_VERSION = 3;
 static const int HIST = 24;
 
 Table t;
-static const Settings DEFAULT_SETTINGS = {SETTINGS_VERSION, false /*music*/, 2, true, false, 5, 2, false, 0};
+static const Settings DEFAULT_SETTINGS = {SETTINGS_VERSION, false /*music*/, 2, true, 5, 2, false, audio::OUT_BUZZER, false, 0, HINTS_AUTO};
 Settings settings = DEFAULT_SETTINGS;
 
 static Table hist[HIST];
@@ -77,6 +78,9 @@ bool undo() {
   dirty = true;
   return true;
 }
+
+const Table *peekUndo() { return histN ? &hist[histN - 1] : nullptr; }
+void markDirty() { dirty = true; }
 
 void clearHistory() {
   histN = 0;

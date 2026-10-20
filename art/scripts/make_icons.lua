@@ -277,6 +277,11 @@ local ICONS = {
     "......w......", ".....ww...w..", "....www....w.", "wwwwwww..w..w", "wwwwwww...w.w",
     "wwwwwww...w.w", "wwwwwww...w.w", "wwwwwww..w..w", "....www....w.", ".....ww...w..",
     "......w......" } },
+  -- v2 navigation: BACK arrow, rewind (undo), MORE dots
+  { "back", { "...w......", "..ww......", ".wwwwwwww.", "wwwwwwwwww", ".wwwwwwww.", "..ww......", "...w......" } },
+  { "rewind", { "....w.....w..", "...ww....ww..", "..www...www..", ".wwww..wwww..", "..www...www..",
+                "...ww....ww..", "....w.....w.." } },
+  { "more", { "ww.ww.ww.", "ww.ww.ww." } },
 }
 
 -- Mana pips: shaded disc with a 7x7 symbol on top.

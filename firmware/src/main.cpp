@@ -1,10 +1,9 @@
 // Life Dial: a Balatro-flavoured MTG life counter for 2-8 players on one
-// M5Stack Dial. See ../DESIGN.md for the UX; gfx.* renders, game.* holds the
+// M5Stack Dial. See ../../docs/UX_V2.md for the UX; gfx.* renders, game.* holds the
 // table, audio.* plays music and effects.
 //
-// Arena controls: knob = selected player's life, tap seat = select,
-// tap centre = player menu, press = pass turn, hold = table menu,
-// press + turn = mult (x5 / x10 per click).
+// Overview picks a player; PLAYER edits a focused counter. Commander damage
+// previews amount and source before DEAL. Press + turn = mult (x5 / x10).
 // Serial test harness (115200): "+n" "-n" turn, "*n" mult turn, "b" press, "B" hold,
 // "t x y" tap (device px), "d" dump framebuffer, "s" print state.
 #include <M5Dial.h>
@@ -13,6 +12,8 @@
 #include "audio.h"
 #include "game.h"
 #include "gfx.h"
+#include "encoder.h"
+#include "ui.h"
 
 using namespace gfx;
 using game::t;
@@ -22,9 +23,7 @@ static const int BUTTON_PIN = 42;  // knob press, active low
 static const int TOUCH_I2C_PORT = 1;
 static const int TOUCH_ADDR = 0x38;
 static const uint32_t TOUCH_FREQ = 400000;
-static const int ENC_PER_STEP = 4;  // quadrature counts per detent
 static const int ENC_DIR = 1;       // clockwise = up
-static const int ROT_SENSE = 1;     // flip if auto-rotate faces the wrong player
 
 // ---------------------------------------------------------------------------
 // Input: hardware and the serial harness feed one event struct
@@ -37,7 +36,6 @@ struct Input {
   bool dump = false, state = false;
 };
 
-static long lastEnc = 0;
 static bool btnDown = false, holdFired = false, btnTurned = false;
 static uint32_t btnAt = 0;
 static bool touchDown = false;
@@ -112,12 +110,10 @@ static Input pollInput() {
 
   // Turning while the knob is pressed is Balatro "mult": every click counts
   // x5 (or x10). Pressing then turning cancels the press/hold.
-  long enc = M5Dial.Encoder.read();
-  long steps = (enc - lastEnc) / ENC_PER_STEP;
+  int steps = encoder::read();
   if (steps) {
-    lastEnc += steps * ENC_PER_STEP;
     int s = steps * ENC_DIR * (game::settings.knobReverse ? -1 : 1);
-    if (b && !holdFired) {
+    if (b) {
       btnTurned = true;
       in.mult = true;
       s *= game::settings.multStep;
@@ -159,10 +155,11 @@ static Input pollInput() {
 // ---------------------------------------------------------------------------
 // Screen state and juice
 
-enum Screen { TITLE, SETUP_PLAYERS, SETUP_LIFE, STARTER, ARENA, PMENU, TMENU, SETTINGS, COUNTER, CMDR, DICE,
-              COIN, ELIM, VICTORY };
-static const char *SCREEN_NAMES[] = {"title", "players", "life", "starter", "arena", "pmenu", "tmenu",
-                                     "settings", "counter", "cmdr", "dice", "coin", "elim", "victory"};
+enum Screen { TITLE, SETUP_PLAYERS, SETUP_LIFE, STARTER, OVERVIEW, PLAYER, MORE, TMENU,
+              SETTINGS, CONTROLS, CMDR_AMOUNT, CMDR_SOURCE, DICE, COIN, ELIM, VICTORY };
+static const char *SCREEN_NAMES[] = {"title", "players", "life", "starter", "overview", "player", "more",
+                                    "tmenu", "settings", "controls", "cmdr_amount", "cmdr_source",
+                                    "dice", "coin", "elim", "victory"};
 
 static Screen screen = TITLE;
 static uint32_t screenAt = 0;
@@ -170,7 +167,13 @@ static uint32_t lastInputAt = 0;
 static int sel = 0;              // selected seat
 static int shown[game::MAXP];    // rolling life display
 static uint32_t rollAt = 0;
-static int rot = 0;
+static int focus = -1;  // -1 = life, otherwise game::Counter
+static int cmdAmount = 1, cmdSrc = -1;
+static int8_t lastCmdSrc[game::MAXP];
+static int swordSeat = -1;
+static uint32_t swordAt = 0;
+static Screen controlsBack = TITLE;
+static bool tipDismissed = false;
 
 static uint32_t popAt = 0, fxDamageAt = 0, fxHealAt = 0, seatPopAt[game::MAXP];
 static int popDir = 0;
@@ -182,7 +185,11 @@ static uint8_t elimMask = 0;
 static int elimSeat = -1;
 static bool victoryShown = false;
 
+// Signed so a lastInputAt stamped after a caller's `now` reads as 0, not ~49 days.
+static bool idleFor(uint32_t ms) { return (int32_t)(millis() - lastInputAt) > (int32_t)ms; }
+
 static void go(Screen s) {
+  if (screen != s) { game::endBatch(); tipDismissed = false; }
   screen = s;
   screenAt = millis();
   lastInputAt = screenAt;
@@ -206,32 +213,13 @@ static void initRemaps() {
   }
 }
 
-// Seat geometry: seat i sits at its physical angle on the ring; when the
-// screen is rotated to face someone, the ring counter-rotates to stay put.
-static float seatAngle(int i, int n) { return -M_PI / 2 + i * 2 * M_PI / n - ROT_SENSE * rot * M_PI / 2; }
-static void seatPos(int i, int n, int r, int &x, int &y) {
-  float a = seatAngle(i, n);
-  x = 60 + (int)lroundf(cosf(a) * r);
-  y = 60 + (int)lroundf(sinf(a) * r);
+// Cached mockup geometry; no trigonometry while drawing seat or menu rings.
+static void seatPos(int i, int n, int, int &x, int &y) {
+  ui::Point p = ui::seatPos(i, n);
+  x = p.x;
+  y = p.y;
 }
-static int faceRotation(int seat) {
-  float a = -M_PI / 2 + seat * 2 * M_PI / t.players;
-  int r = (int)lroundf(ROT_SENSE * (a - M_PI / 2) / (M_PI / 2));
-  return ((r % 4) + 4) % 4;
-}
-static int seatAt(int tx, int ty, int n, int maxDist = 15) {
-  int best = -1, bestD = maxDist * maxDist;
-  for (int i = 0; i < n; ++i) {
-    int x, y;
-    seatPos(i, n, 46, x, y);
-    int d = (x - tx) * (x - tx) + (y - ty) * (y - ty);
-    if (d < bestD) {
-      bestD = d;
-      best = i;
-    }
-  }
-  return best;
-}
+static int seatAt(int x, int y, int n) { return ui::seatHit(x, y, n); }
 static bool inCenter(const Input &in, int r = 30) {
   return (in.tx - 60) * (in.tx - 60) + (in.ty - 60) * (in.ty - 60) < r * r;
 }
@@ -362,76 +350,34 @@ static void changeLife(int p, int d, bool sound = true) {
   checkEliminations();
 }
 
-static void passTurn() {
-  game::beginChange();
-  int from = t.turn;
-  int nt = game::nextAlive(from);
-  for (int i = 1; i <= t.players; ++i) {
-    int p = (from + i) % t.players;
-    if (p == t.starter) t.round++;
-    if (p == nt) break;
-  }
-  t.turn = nt;
-  sel = nt;
-  seatPopAt[nt] = millis();
-  batchSeat = -1;
-  game::endBatch();  // the next life change starts its own undo step
-  audio::sfx(audio::SFX_PASS_TURN);
-}
-
-// ---------------------------------------------------------------------------
-// Seat ring
-
-static int seatRadius() { return t.players <= 6 ? 11 : 10; }
-
-// What a seat disc shows: life (default) or another per-seat value.
-static void drawSeat(int p, int n, int value, bool selected, bool turnMark, bool dimmed) {
+// Seat rings show life on OVERVIEW and names on CMDR_SOURCE.
+static void drawSeats(int highlight, bool names = false, int disabled = -1) {
   uint32_t now = millis();
-  int r = seatRadius();
-  int lift = popLift(now - seatPopAt[p], 3) + bob(p);
-  int dist = 46 - (selected ? 3 : 0) + lift;
-  int x, y;
-  seatPos(p, n, dist, x, y);
-  const uint8_t *ramp = seatRamp(p);
-  bool isDead = game::dead(p);
-  if (turnMark) {
-    fillCircle(x, y, r + 3, OUTLINE);
-    fillCircle(x, y, r + 2, 27);
+  int r = t.players >= 7 ? 8 : 9;
+  for (int p = 0; p < t.players; ++p) {
+    ui::Point pos = ui::seatPos(p, t.players);
+    bool flat = p == disabled;
+    ui::chip(pos, r, seatRamp(p), p == highlight, flat);
+    bool cue = !flat && game::settings.hints != game::HINTS_OFF && idleFor(3000) &&
+               (now / 300) % 12 == (unsigned)p;
+    int bounce = cue || (p == highlight && seatPopAt[p] && now - seatPopAt[p] < 240) ? -1 : 0;
+    if (!names && swordSeat == p && swordAt && now - swordAt < 1500) {
+      icon(ICON_CMD_DAMAGE, pos.x - 8, pos.y - 8 + bounce);
+    } else if (!names && game::dead(p)) {
+      icon(ICON_DEFEATED, pos.x - 8, pos.y - 8);
+    } else {
+      char buf[8];
+      if (names) snprintf(buf, sizeof buf, "P%d", p + 1);
+      else snprintf(buf, sizeof buf, "%d", shown[p]);
+      // Three-digit seat totals use a compact font advance to stay inside the chip.
+      int len = strlen(buf), advance = len > 2 ? max(2, (2 * r - 5) / len) : 6;
+      int w = (len - 1) * advance + 7;
+      for (int i = 0; i < len; ++i) {
+        char ch[2] = {buf[i], 0};
+        text(ch, pos.x - w / 2 + i * advance, pos.y - 4 + bounce, 1, flat ? REMAP_GRAY : nullptr);
+      }
+    }
   }
-  fillCircle(x, y, r + 1, selected ? CREAM : OUTLINE);
-  if (selected) fillCircle(x, y, r, OUTLINE);
-  uint8_t base = isDead || dimmed ? (uint8_t)MID : ramp[1], hi = isDead || dimmed ? (uint8_t)GRAY : ramp[2];
-  fillCircle(x, y, r - (selected ? 1 : 0), base);
-  fillCircle(x - 1, y - 1, r - 3, hi);
-  if (isDead) {
-    icon(ICON_DEFEATED, x - 8, y - 8);
-  } else {
-    char buf[6];
-    snprintf(buf, sizeof buf, "%d", value);
-    text(buf, x - textWidth(buf) / 2, y - 4, 1, dimmed ? REMAP_GRAY : nullptr);
-  }
-  // little crown / torch pips inside the disc
-  if (t.monarch == p) {
-    static const char *crown[] = {"Y.Y.Y", "YYYYY"};
-    for (int j = 0; j < 2; ++j)
-      for (int i = 0; i < 5; ++i)
-        if (crown[j][i] == 'Y') px(x - 2 + i, y - r + 1 + j, 27);
-  }
-  if (t.initiative == p) {
-    px(x, y + r - 3, 35);
-    px(x - 1, y + r - 2, 34);
-    px(x, y + r - 2, 35);
-    px(x + 1, y + r - 2, 34);
-  }
-}
-
-static void drawSeats(bool showTurn, int highlight, const int *values = nullptr, int dimSeat = -1) {
-  for (int p = 0; p < t.players; ++p)
-    if (p != highlight)
-      drawSeat(p, t.players, values ? values[p] : shown[p], false, showTurn && p == t.turn, p == dimSeat);
-  if (highlight >= 0 && highlight < t.players)
-    drawSeat(highlight, t.players, values ? values[highlight] : shown[highlight], true,
-             showTurn && highlight == t.turn, highlight == dimSeat);
 }
 
 static void seatLabel(int p, int cx, int y, int scale = 1) {
@@ -449,43 +395,19 @@ struct RingItem {
 };
 
 static void ringPos(int i, int n, int &x, int &y) {
-  float a = -M_PI / 2 + i * 2 * M_PI / n;
-  x = 60 + (int)lroundf(cosf(a) * 44);
-  y = 60 + (int)lroundf(sinf(a) * 44);
+  ui::Point p = ui::menuPos(i, n);
+  x = p.x;
+  y = p.y;
 }
-
-static int ringHit(const Input &in, int n) {
-  int best = -1, bestD = 14 * 14;
-  for (int i = 0; i < n; ++i) {
-    int x, y;
-    ringPos(i, n, x, y);
-    int d = (x - in.tx) * (x - in.tx) + (y - in.ty) * (y - in.ty);
-    if (d < bestD) {
-      bestD = d;
-      best = i;
-    }
-  }
-  return best;
-}
-
+static int ringHit(const Input &in, int n) { return ui::menuHit(in.tx, in.ty, n); }
 static uint32_t ringMovedAt = 0;
 
-static void drawRing(const RingItem *items, int n, int cur, const uint8_t *hiRamp) {
-  uint32_t now = millis();
-  for (int i = 0; i < n; ++i) {
-    int x, y;
-    ringPos(i, n, x, y);
-    if (i == cur) {
-      int lift = popLift(now - ringMovedAt, 3) - 1 + bob(i);
-      fillCircle(x, y + lift, 11, OUTLINE);
-      fillCircle(x, y + lift, 10, hiRamp[3]);
-      fillCircle(x - 1, y + lift - 1, 7, hiRamp[4]);
-      icon(items[i].icon, x - 8, y - 8 + lift, 1, items[i].remap);
-    } else {
-      icon(items[i].icon, x - 8, y - 8 + bob(i), 1, items[i].remap);
-    }
-  }
-  icon(items[cur].icon, 60 - 16, 30 + popLift(now - ringMovedAt, 4), 2, items[cur].remap);
+static void drawRing(const RingItem *items, int n, int cur, const uint8_t *) {
+  for (int i = 0; i < n; ++i)
+    ui::chipIcon(ui::menuPos(i, n), n >= 10 ? 8 : 9, items[i].icon, i == cur,
+                 items[i].remap, ringMovedAt, game::settings.hints == game::HINTS_OFF ? millis() : lastInputAt, i);
+  // Icon fits between the top chip and the label at y=58.
+  icon(items[cur].icon, 44, 26, 2, items[cur].remap);
 }
 
 // Shared ring-menu input: returns index activated, or -1.
@@ -502,7 +424,6 @@ static int ringInput(const Input &in, int n, int &cur) {
       ringMovedAt = millis();
       return cur;
     }
-    if (inCenter(in)) return cur;
   }
   if (in.press) return cur;
   return -1;
@@ -527,7 +448,7 @@ static void screenTitle(const Input &in) {
   }
   if (in.press || in.tap || in.turn) {
     audio::sfx(audio::SFX_SELECT);
-    if (t.started) go(ARENA);
+    if (t.started) go(OVERVIEW);
     else go(SETUP_PLAYERS);
     return;
   }
@@ -558,21 +479,22 @@ static void screenSetupPlayers(const Input &in) {
     return;
   }
   levels(SWIRL_LV[(millis() / 100) % 24], STEPS_TITLE, 29);
-  uint8_t keep = t.players;
-  t.players = setupPlayers;  // preview the ring at the chosen size
+  // Preview the ring at the chosen size, in the same v2 seat layout as the game.
   for (int p = 0; p < setupPlayers; ++p) {
-    int x, y;
-    seatPos(p, setupPlayers, 46 + popLift(millis() - seatPopAt[p], 4) + bob(p), x, y);
-    fillCircle(x, y, 10, OUTLINE);
-    fillCircle(x, y, 9, seatRamp(p)[2]);
-    fillCircle(x - 1, y - 1, 6, seatRamp(p)[3]);
+    ui::Point c = ui::seatPos(p, setupPlayers);
+    int y = c.y + popLift(millis() - seatPopAt[p], 2);  // bounce in place, never into the bezel
+    int r = setupPlayers >= 7 ? 8 : 9;
+    fillCircle(c.x, y + 2, r + 1, SHADOW);
+    fillCircle(c.x, y, r + 1, OUTLINE);
+    fillCircle(c.x, y, r, seatRamp(p)[1]);
+    fillCircle(c.x - 1, y - 1, r - 3, seatRamp(p)[2]);
     char buf[3];
     snprintf(buf, sizeof buf, "%d", p + 1);
-    textC(buf, x, y - 4);
+    textC(buf, c.x, y - 4);
   }
-  t.players = keep;
-  number(setupPlayers, 60, 36 + popLift(millis() - popAt, 4), BIG);
-  textC("PLAYERS", 60, 86);
+  // MD digits + label underneath fit inside every seat count (the top gap is only ~13 px at 8)
+  number(setupPlayers, 60, 32 + popLift(millis() - popAt, 4), MD);
+  textC("PLAYERS", 60, 72, 1, REMAP_GOLD);
 }
 
 static void screenSetupLife(const Input &in) {
@@ -590,6 +512,9 @@ static void screenSetupLife(const Input &in) {
   if (in.press || in.tap) {
     game::newTable(setupPlayers, LIFE_OPTIONS[lifeOpt]);
     for (int p = 0; p < game::MAXP; ++p) shown[p] = t.life[p];
+    memset(lastCmdSrc, -1, sizeof lastCmdSrc);
+    swordAt = 0;
+    batchSeat = -1;
     elimMask = 0;
     victoryShown = false;
     sel = 0;
@@ -650,9 +575,9 @@ static void screenStarter(const Input &in) {
     } else {
       rDone = true;
       rDoneAt = now;
-      t.starter = t.turn = rWinner;
+      t.starter = rWinner;
       t.started = true;
-      t.round = 1;
+      game::markDirty();
       sel = rWinner;
       fxHealAt = now;
       healRemap = REMAP_SPARK_GOLD;
@@ -664,275 +589,282 @@ static void screenStarter(const Input &in) {
   }
   if (rDone && now - rDoneAt > 400 && (in.press || in.tap || in.hold)) {
     audio::sfx(audio::SFX_SELECT);
-    go(ARENA);
+    go(OVERVIEW);
     return;
   }
   bgSeat(rCur);
-  drawSeats(false, rCur);
+  drawSeats(rCur);
   if (!rDone) {
     textC("WHO", 60, 48);
     textC("STARTS?", 60, 60);
   } else {
     drawFx(60, 56);
     seatLabel(rWinner, 60, 36 + popLift(now - popAt, 5), 3);
-    textC("GOES FIRST", 60, 70, 1, REMAP_GOLD);
+    textC("FIRST!", 60, 70, 1, REMAP_GOLD);
   }
 }
 
-// Arena -----------------------------------------------------------------------
-
-static void screenArena(const Input &in) {
+// First visits consume one input to dismiss their tutorial, then stay learned.
+enum Tip { TIP_OVERVIEW = 1, TIP_PLAYER = 2, TIP_SOURCE = 4 };
+static bool tipVisible(uint8_t bit) {
+  return game::settings.hints != game::HINTS_OFF && !tipDismissed &&
+         (game::settings.hints == game::HINTS_ON || !(game::settings.tipsSeen & bit));
+}
+static bool tipInput(uint8_t bit, const Input &in) {
+  if (!tipVisible(bit)) return false;
+  if (in.turn || in.press || in.hold || in.tap) {
+    tipDismissed = true;
+    game::settings.tipsSeen |= bit;
+    game::saveSettings();
+    lastInputAt = millis();
+  }
+  return true;
+}
+static void drawTip(uint8_t bit) {
+  if (!tipVisible(bit)) return;
+  static const char *keys[] = {"TURN", "PRESS", "TAP"};
+  static const char *overview[] = {"PICK", "OPEN", "A SEAT"};
+  static const char *player[] = {"CHANGE", "DONE", "BUTTONS"};
+  static const char *source[] = {"PICK", "DEAL"};
+  ui::tooltip(keys, bit == TIP_OVERVIEW ? overview : bit == TIP_PLAYER ? player : source,
+              bit == TIP_SOURCE ? 2 : 3);
+}
+static void openPlayer() {
+  focus = -1;
+  audio::sfx(audio::SFX_SELECT);
+  go(PLAYER);
+}
+static void rollLife(uint32_t now) {
+  if (now - rollAt <= 30) return;
+  rollAt = now;
+  for (int p = 0; p < t.players; ++p)
+    if (shown[p] != t.life[p]) shown[p] += sgn(t.life[p] - shown[p]);
+}
+static void lifeJuice(int y) {
   uint32_t now = millis();
+  bool onFire = batchSeat == sel && abs(batchDelta) >= 7 && now - popAt < 1500;
+  if (onFire) blit(FX_FIRE[(now / 70) % FX_FIRE_N], FX_FIRE_W, FX_FIRE_H, 20, y + 39 - FX_FIRE_H);
+  drawFx(60, y + 18);
+}
+
+// Overview: knob selects a seat; life never changes here.
+static void screenOverview(const Input &raw) {
+  uint32_t now = millis();
+  Input in = tipInput(TIP_OVERVIEW, raw) ? Input{} : raw;
   bool danger = false;
   for (int p = 0; p < t.players; ++p) danger |= !game::dead(p) && t.life[p] <= 5;
   audio::setMood(danger ? 1 : 0);
-
-  if (in.turn) changeLife(sel, in.turn);
-  if (screen != ARENA) return;
+  if (in.turn) {
+    sel = ((sel + in.turn) % t.players + t.players) % t.players;
+    seatPopAt[sel] = now;
+    audio::sfx(audio::SFX_MOVE);
+  }
   if (in.tap) {
-    int s = seatAt(in.tx, in.ty, t.players);
-    if (s >= 0) {
-      if (s != sel) {
-        sel = s;
-        batchSeat = -1;
-        seatPopAt[s] = now;
-        audio::sfx(audio::SFX_MOVE);
-      }
-    } else if (inCenter(in)) {
-      audio::sfx(audio::SFX_SELECT);
-      go(PMENU);
-      return;
-    }
+    int hit = seatAt(in.tx, in.ty, t.players);
+    if (hit >= 0) { sel = hit; openPlayer(); return; }
   }
-  if (in.press) passTurn();
-  if (in.hold) {
-    audio::sfx(audio::SFX_SELECT);
-    go(TMENU);
-    return;
-  }
-
-  // rolling numbers: big swings (undo, commander damage) count instead of jump
-  if (now - rollAt > 30) {
-    rollAt = now;
-    for (int p = 0; p < t.players; ++p)
-      if (shown[p] != t.life[p]) shown[p] += sgn(t.life[p] - shown[p]);
-  }
-
+  if (in.press) { openPlayer(); return; }
+  if (in.hold) { go(TMENU); return; }
+  rollLife(now);
   bgSeat(sel);
-  bool onFire = game::batchActive() && batchSeat == sel && abs(batchDelta) >= 7;
-  int numY = 44 + popLift(now - popAt, 4) + bob(0);
-  if (onFire) blit(FX_FIRE[(now / 70) % FX_FIRE_N], FX_FIRE_W, FX_FIRE_H, 20, numY + 37 - FX_FIRE_H + 2);
-  drawFx(60, 62);
-  const uint8_t *normal = t.life[sel] <= 5 ? REMAP_RED : nullptr;
-  if (game::dead(sel)) normal = REMAP_GRAY;
-  number(shown[sel], 60, numY, MD, batchSeat == sel ? flashRemap(normal) : normal);
-  if (multVisible()) drawMultChip(60 + numberWidth(shown[sel], MD) / 2 - 12, numY - 7);
-
-  // label: "P3" in seat color, then the running batch delta
-  char who[12], delta[12] = "";
-  snprintf(who, sizeof who, "P%d", sel + 1);
-  if (game::batchActive() && batchSeat == sel && batchDelta) snprintf(delta, sizeof delta, " %+d", batchDelta);
-  int w = textWidth(who) + (delta[0] ? textWidth(delta) - 1 : 0);
-  int x = 60 - w / 2;
-  text(who, x, 31, 1, seatRemap(sel));
-  if (delta[0]) text(delta, x + textWidth(who) - 1, 31, 1, batchDelta < 0 ? REMAP_RED : REMAP_GREEN);
-
-  // status row: day/night, poison, worst commander damage
-  int maxCmd = 0;
-  for (int s = 0; s < game::MAXP; ++s) maxCmd = max(maxCmd, (int)t.cmd[sel][s]);
-  int poison = t.ctr[game::POISON][sel];
-  char pb[4], cb[4];
-  snprintf(pb, sizeof pb, "%d", poison);
-  snprintf(cb, sizeof cb, "%d", maxCmd);
-  int items = (t.dayNight != game::DN_OFF) + (poison > 0) + (maxCmd > 0);
-  int total = (t.dayNight != game::DN_OFF ? 16 : 0) + (poison ? 16 + textWidth(pb) : 0) +
-              (maxCmd ? 16 + textWidth(cb) : 0) + (items > 1 ? (items - 1) * 3 : 0);
-  x = 60 - total / 2;
-  int y = 80;
-  if (t.dayNight != game::DN_OFF) {
-    icon(t.dayNight == game::DN_DAY ? ICON_DAY : ICON_NIGHT, x, y);
-    x += 19;
-  }
-  if (poison) {
-    icon(ICON_POISON, x, y);
-    text(pb, x + 15, y + 3, 1, REMAP_GREEN);
-    x += 16 + textWidth(pb) + 3;
-  }
-  if (maxCmd) {
-    icon(ICON_CMD_DAMAGE, x, y);
-    text(cb, x + 15, y + 3);
-  }
-
-  drawSeats(true, sel);
+  drawSeats(sel);
+  seatLabel(sel, 60, 30);
+  int y = 43 + popLift(now - popAt, 3);
+  lifeJuice(y);
+  const uint8_t *rm = game::dead(sel) ? REMAP_GRAY : t.life[sel] <= 5 ? REMAP_RED : nullptr;
+  if (batchSeat == sel && (now - popAt < 1500 || shown[sel] != t.life[sel])) rm = popDir < 0 ? REMAP_RED : flashRemap(rm);
+  ui::number(shown[sel], y, rm, 55);
+  drawTip(TIP_OVERVIEW);
 }
 
-// Player menu -----------------------------------------------------------------
-
-enum PItem { P_BACK, P_POISON, P_CMDR, P_ENERGY, P_EXP, P_RAD, P_MONARCH, P_INITIATIVE, P_BLESSING, P_N };
-static int pSel = 0;
-static game::Counter counterKind = game::POISON;
-static int cmdSrc = -1;
-
-static void screenPMenu(const Input &in) {
-  audio::setMood(2);
-  RingItem items[P_N] = {
-      {ICON_LIFE, nullptr},       {ICON_POISON, nullptr},
-      {ICON_CMD_DAMAGE, nullptr}, {ICON_ENERGY, nullptr},
-      {ICON_EXPERIENCE, nullptr}, {ICON_RAD, nullptr},
-      {ICON_MONARCH, t.monarch == sel ? nullptr : REMAP_DESAT},
-      {ICON_INITIATIVE, t.initiative == sel ? nullptr : REMAP_DESAT},
-      {ICON_CITY_BLESSING, (t.blessing >> sel) & 1 ? nullptr : REMAP_DESAT},
-  };
-  if (in.hold || millis() - lastInputAt > 12000) {
-    go(ARENA);
+// PLAYER keeps one focused counter, with the seven fixed bottom-arc chips.
+static const int COUNTER_ICONS[] = {ICON_POISON, ICON_ENERGY, ICON_EXPERIENCE, ICON_RAD};
+static int focusedChip() { return focus == -1 ? 0 : focus == game::POISON ? 2 : 6; }
+static void toggleHolder(int8_t &holder) {
+  game::endBatch();
+  game::beginChange();
+  bool taking = holder != sel;
+  holder = taking ? sel : -1;
+  game::endBatch();
+  audio::sfx(taking ? audio::SFX_CROWN : audio::SFX_TOGGLE_OFF);
+  if (taking) { fxHealAt = millis(); healRemap = REMAP_SPARK_GOLD; shake(3, 250); }
+  ringMovedAt = millis();
+}
+static void screenPlayer(const Input &raw) {
+  uint32_t now = millis();
+  Input in = tipInput(TIP_PLAYER, raw) ? Input{} : raw;
+  audio::setMood(t.life[sel] <= 5 ? 1 : 0);
+  if (in.turn || in.tap || in.press || in.hold) lastInputAt = now;
+  if (in.press || in.hold || (!tipVisible(TIP_PLAYER) && idleFor(6000))) {
+    go(OVERVIEW);
     return;
   }
-  if (in.turn || in.tap || in.press) lastInputAt = millis();
-  int act = ringInput(in, P_N, pSel);
+  if (in.turn) {
+    if (focus < 0) changeLife(sel, constrain((int)t.life[sel] + in.turn, -32768, 32767) - t.life[sel]);
+    else {
+      uint8_t &v = t.ctr[focus][sel];
+      int nv = constrain((int)v + in.turn, 0, 99);
+      if (nv != v) {
+        if (game::beginChange()) streak = 0;
+        if (sgn(in.turn) != streakDir) streak = 0;
+        streakDir = sgn(in.turn);
+        v = nv;
+        popAt = now;
+        popDir = focus == game::POISON ? -sgn(in.turn) : sgn(in.turn);
+        audio::sfx(in.turn > 0 ? audio::SFX_STEP_UP : audio::SFX_STEP_DOWN, streak++);
+        if (focus == game::POISON && in.turn > 0) shake(1.5f + v * 0.3f, 200);
+        checkEliminations();
+      }
+    }
+    if (screen != PLAYER) return;
+  }
+  if (in.tap) {
+    int hit = ui::handHit(in.tx, in.ty, focusedChip());
+    switch (hit) {
+      case 0: game::endBatch(); focus = -1; ringMovedAt = now; break;
+      case 1:
+        cmdAmount = 1;
+        cmdSrc = lastCmdSrc[sel];
+        if (cmdSrc < 0 || cmdSrc == sel || cmdSrc >= t.players) cmdSrc = (sel + 1) % t.players;
+        go(CMDR_AMOUNT);
+        return;
+      case 2: game::endBatch(); focus = game::POISON; ringMovedAt = now; break;
+      case 3: go(OVERVIEW); return;
+      case 4: toggleHolder(t.monarch); break;
+      case 5: toggleHolder(t.initiative); break;
+      case 6: go(MORE); return;
+    }
+  }
+  bgSeat(sel);
+  if (focus < 0) seatLabel(sel, 60, 11);
+  else {
+    icon(COUNTER_ICONS[focus], 45, 7);
+    seatLabel(sel, 69, 11);
+  }
+  int v = focus < 0 ? t.life[sel] : t.ctr[focus][sel];
+  int y = 22 + popLift(now - popAt, 3);
+  if (focus < 0) lifeJuice(y);
+  const uint8_t *rm = focus == game::POISON ? REMAP_GREEN : nullptr;
+  ui::number(v, y, flashRemap(rm), 55);
+  ui::chevrons(v, y, 55);
+  if (focus < 0 && batchSeat == sel && game::batchActive() && batchDelta) {
+    char delta[12];
+    snprintf(delta, sizeof delta, "%+d", batchDelta);
+    textC(delta, multVisible() ? 44 : 60, 61, 1, batchDelta < 0 ? REMAP_RED : REMAP_GREEN);
+  }
+  if (multVisible()) drawMultChip(64, 61);
+  const int icons[] = {ICON_LIFE, ICON_CMD_DAMAGE, ICON_POISON, ICON_BACK, ICON_MONARCH, ICON_INITIATIVE, ICON_MORE};
+  for (int i = 0; i < 7; ++i) {
+    const uint8_t *remap = ((i == 4 && t.monarch != sel) || (i == 5 && t.initiative != sel)) ? REMAP_DESAT : nullptr;
+    bool chosen = i == focusedChip();
+    ui::chipIcon(ui::handPos(i, chosen), 8, icons[i], chosen, remap, ringMovedAt, game::settings.hints == game::HINTS_OFF ? now : lastInputAt, i);
+  }
+  drawTip(TIP_PLAYER);
+}
+
+// MORE counters return to the same PLAYER with that counter focused.
+static int moreSel = 0;
+static void screenMore(const Input &in) {
+  RingItem items[5] = {{ICON_ENERGY, nullptr}, {ICON_EXPERIENCE, nullptr}, {ICON_BACK, nullptr},
+                       {ICON_RAD, nullptr}, {ICON_CITY_BLESSING, (t.blessing & (1 << sel)) ? nullptr : REMAP_DESAT}};
+  if (in.hold) { go(PLAYER); return; }
+  int act = ringInput(in, 5, moreSel);
   if (act >= 0) {
-    switch (act) {
-      case P_BACK: audio::sfx(audio::SFX_BACK); go(ARENA); return;
-      case P_POISON: counterKind = game::POISON; break;
-      case P_ENERGY: counterKind = game::ENERGY; break;
-      case P_EXP: counterKind = game::EXPERIENCE; break;
-      case P_RAD: counterKind = game::RAD; break;
-      case P_CMDR:
-        if (cmdSrc < 0 || cmdSrc == sel || cmdSrc >= t.players) cmdSrc = game::nextAlive(sel);
-        audio::sfx(audio::SFX_SELECT);
-        go(CMDR);
-        return;
-      case P_MONARCH:
-      case P_INITIATIVE: {
-        game::beginChange();
-        int8_t &holder = act == P_MONARCH ? t.monarch : t.initiative;
-        bool taking = holder != sel;
-        holder = taking ? sel : -1;
-        game::endBatch();
-        audio::sfx(taking ? audio::SFX_CROWN : audio::SFX_TOGGLE_OFF);
-        seatPopAt[sel] = millis();
-        if (taking) shake(3, 250);
-        go(ARENA);
-        return;
-      }
-      case P_BLESSING:
-        game::beginChange();
-        t.blessing ^= 1 << sel;
-        audio::sfx((t.blessing >> sel) & 1 ? audio::SFX_TOGGLE_ON : audio::SFX_TOGGLE_OFF);
-        return;
+    if (act == 4) {
+      game::endBatch();
+      game::beginChange();
+      t.blessing ^= 1 << sel;
+      game::endBatch();
+      audio::sfx((t.blessing & (1 << sel)) ? audio::SFX_TOGGLE_ON : audio::SFX_TOGGLE_OFF);
+    } else if (act != 2) {
+      focus = act == 0 ? game::ENERGY : act == 1 ? game::EXPERIENCE : game::RAD;
     }
-    audio::sfx(audio::SFX_SELECT);
-    popAt = 0;
-    go(COUNTER);
+    go(PLAYER);
     return;
   }
-
   bgSeat(sel);
-  drawRing(items, P_N, pSel, seatRamp(sel));
-  char label[16], sub[12] = "";
-  static const char *names[P_N] = {"BACK", "POISON", "CMDR DMG", "ENERGY", "EXPERIENCE", "RAD",
-                                   "MONARCH", "INITIATIVE", "BLESSING"};
-  snprintf(label, sizeof label, "%s", names[pSel]);
-  switch (pSel) {
-    case P_POISON: snprintf(sub, sizeof sub, "%d", t.ctr[game::POISON][sel]); break;
-    case P_ENERGY: snprintf(sub, sizeof sub, "%d", t.ctr[game::ENERGY][sel]); break;
-    case P_EXP: snprintf(sub, sizeof sub, "%d", t.ctr[game::EXPERIENCE][sel]); break;
-    case P_RAD: snprintf(sub, sizeof sub, "%d", t.ctr[game::RAD][sel]); break;
-    case P_MONARCH: snprintf(sub, sizeof sub, "%s", t.monarch == sel ? "ON" : "OFF"); break;
-    case P_INITIATIVE: snprintf(sub, sizeof sub, "%s", t.initiative == sel ? "ON" : "OFF"); break;
-    case P_BLESSING: snprintf(sub, sizeof sub, "%s", (t.blessing >> sel) & 1 ? "ON" : "OFF"); break;
-    default: break;
-  }
-  textC(label, 60, 66, 1, seatRemap(sel));
-  if (sub[0]) textC(sub, 60, 78, 1, REMAP_GOLD);
+  drawRing(items, 5, moreSel, seatRamp(sel));
+  static const char *names[] = {"ENERGY", "EXPERIENCE", "BACK", "RAD", "BLESSING"};
+  textC(names[moreSel], 60, 58);
 }
 
-// Counter screen (poison, energy, experience, rad) ----------------------------
-
-static void screenCounter(const Input &in) {
-  static const int icons[] = {ICON_POISON, ICON_ENERGY, ICON_EXPERIENCE, ICON_RAD};
-  static const char *names[] = {"POISON", "ENERGY", "EXPERIENCE", "RAD"};
-  const uint8_t *remaps[] = {REMAP_GREEN, REMAP_GOLD, REMAP_VIOLET, REMAP_ORANGE};
-  uint8_t &v = t.ctr[counterKind][sel];
+// Commander damage is only staged here. HOLD leaves the table untouched.
+static void commanderBg() { levels(SWIRL_LV[(millis() / 100) % 24], STEPS_DEFEAT, RAMP_R[1]); }
+static void screenCmdrAmount(const Input &in) {
+  audio::setMood(1);
+  if (in.hold) { go(PLAYER); return; }
   if (in.turn) {
-    int nv = constrain((int)v + in.turn, 0, 99);
-    if (nv != v) {
-      if (game::beginChange()) streak = 0;
-      if (sgn(in.turn) != streakDir) streak = 0;
-      streakDir = sgn(in.turn);
-      v = nv;
-      popAt = millis();
-      popDir = counterKind == game::POISON ? -sgn(in.turn) : sgn(in.turn);
-      if (counterKind == game::POISON && in.turn > 0) shake(1.5f + v * 0.3f, 200);
-      audio::sfx(in.turn > 0 ? audio::SFX_STEP_UP : audio::SFX_STEP_DOWN, streak++);
-      checkEliminations();
-      if (screen != COUNTER) return;
-    }
+    cmdAmount = constrain(cmdAmount + in.turn, 1, 99);
+    audio::sfx(audio::SFX_MOVE);
   }
-  if (in.press || in.hold || in.tap) {
-    audio::sfx(audio::SFX_BACK);
-    go(ARENA);
+  if (in.press || (in.tap && ui::pillHit(in.tx, in.ty, 97, "NEXT"))) {
+    go(CMDR_SOURCE);
     return;
   }
-  bgSeat(sel);
-  icon(icons[counterKind], 60 - 16, 5, 2);
-  uint32_t since = millis() - popAt;
-  const uint8_t *rm = since < 260 ? (popDir < 0 ? REMAP_RED : REMAP_GREEN) : remaps[counterKind];
-  if (counterKind == game::POISON && since >= 260) rm = REMAP_GREEN;
-  number(v, 60, 40 + popLift(since, 4), BIG, rm);
-  char label[20];
-  snprintf(label, sizeof label, "P%d %s", sel + 1, names[counterKind]);
-  textC(label, 60, 92, 1, seatRemap(sel));
+  commanderBg();
+  icon(ICON_CMD_DAMAGE, 45, 10);
+  seatLabel(sel, 69, 13);
+  ui::number(cmdAmount, 32, REMAP_RED);
+  ui::chevrons(cmdAmount, 32);
+  char before[8], after[8];
+  snprintf(before, sizeof before, "%d", t.life[sel]);
+  snprintf(after, sizeof after, "%d", max(-32768, (int)t.life[sel] - cmdAmount));
+  ui::arrowLine(before, after, 74, seatRemap(sel), REMAP_RED);
+  ui::pill("NEXT", 97, RAMP_G[2], RAMP_G[1]);
 }
-
-// Commander damage: ring of opponents, tap the source, knob the amount ------------
-
-static void screenCmdr(const Input &in) {
+static void dealCommander() {
+  game::endBatch();
+  game::beginChange();  // snapshot both commander total and life before either changes
+  shown[sel] = t.life[sel];
+  t.cmd[sel][cmdSrc] = min(255, (int)t.cmd[sel][cmdSrc] + cmdAmount);
+  t.life[sel] = max(-32768, (int)max(-32768, (int)t.life[sel] - cmdAmount));
+  game::endBatch();
+  lastCmdSrc[sel] = cmdSrc;
+  batchSeat = sel;
+  batchDelta = -cmdAmount;
+  popAt = fxDamageAt = swordAt = millis();
+  popDir = -1;
+  swordSeat = cmdSrc;
+  seatPopAt[cmdSrc] = millis();
+  shake(min(8.0f, 1.5f + cmdAmount * 0.35f), cmdAmount >= 7 ? 550 : 220);
+  audio::sfx(cmdAmount >= 7 ? audio::SFX_BIG_HIT : audio::SFX_STEP_DOWN, cmdAmount);
+  go(OVERVIEW);
+  checkEliminations();
+}
+static void screenCmdrSource(const Input &raw) {
+  Input in = tipInput(TIP_SOURCE, raw) ? Input{} : raw;
+  if (in.hold) { go(CMDR_AMOUNT); return; }
+  if (in.turn) {
+    int dir = sgn(in.turn), steps = abs(in.turn) % (t.players - 1);
+    while (steps--) {
+      do { cmdSrc = (cmdSrc + dir + t.players) % t.players; } while (cmdSrc == sel);
+    }
+    seatPopAt[cmdSrc] = millis();
+    audio::sfx(audio::SFX_MOVE);
+  }
   if (in.tap) {
-    int s = seatAt(in.tx, in.ty, t.players);
-    if (s >= 0 && s != sel) {
-      cmdSrc = s;
-      seatPopAt[s] = millis();
-      audio::sfx(audio::SFX_MOVE);
-    } else if (inCenter(in)) {
-      audio::sfx(audio::SFX_BACK);
-      go(ARENA);
-      return;
-    }
+    int hit = seatAt(in.tx, in.ty, t.players);
+    if (hit >= 0 && hit != sel) { cmdSrc = hit; seatPopAt[hit] = millis(); audio::sfx(audio::SFX_MOVE); }
   }
-  if (in.turn) {
-    uint8_t &v = t.cmd[sel][cmdSrc];
-    int nv = constrain((int)v + in.turn, 0, 99);
-    int d = nv - v;
-    if (d) {
-      v = nv;
-      changeLife(sel, -d, false);  // commander damage is also life loss
-      audio::sfx(d > 0 ? audio::SFX_STEP_DOWN : audio::SFX_STEP_UP, streak);
-      if (screen != CMDR) return;
-    }
-  }
-  if (in.press || in.hold) {
-    audio::sfx(audio::SFX_BACK);
-    go(ARENA);
+  if (in.press || (in.tap && ui::pillHit(in.tx, in.ty, 77, "DEAL", 31))) {
+    dealCommander();
     return;
   }
-  bgSeat(cmdSrc);
-  int values[game::MAXP];
-  for (int p = 0; p < t.players; ++p) values[p] = t.cmd[sel][p];
-  drawSeats(false, cmdSrc, values, sel);
-  drawFx(60, 60);
-  char lb[24];
-  snprintf(lb, sizeof lb, "FROM P%d", cmdSrc + 1);
-  textC(lb, 60, 31, 1, seatRemap(cmdSrc));
-  int v = t.cmd[sel][cmdSrc];
-  number(v, 60, 42 + popLift(millis() - popAt, 4), MD, v >= 15 ? REMAP_RED : nullptr);
-  if (multVisible()) drawMultChip(60 + numberWidth(v, MD) / 2 - 12, 35);
-  snprintf(lb, sizeof lb, "P%d LIFE %d", sel + 1, t.life[sel]);
-  textC(lb, 60, 81, 1, REMAP_RED);
+  commanderBg();
+  drawSeats(cmdSrc, true, sel);
+  seatLabel(cmdSrc, 60, 37, 2);
+  char before[8], after[12];
+  int old = t.cmd[sel][cmdSrc];
+  snprintf(before, sizeof before, "%d", old);
+  snprintf(after, sizeof after, "%d/21", min(255, old + cmdAmount));
+  ui::arrowLine(before, after, 58, nullptr, REMAP_RED);
+  ui::pill("DEAL", 77, RAMP_R[2], RAMP_R[1], 31);
+  drawTip(TIP_SOURCE);
 }
 
 // Table menu ------------------------------------------------------------------
 
-enum TItem { T_BACK, T_DICE, T_COIN, T_STARTER, T_DAYNIGHT, T_UNDO, T_SETTINGS, T_NEW, T_N };
+enum TItem { T_DICE, T_COIN, T_STARTER, T_DAYNIGHT, T_BACK, T_UNDO, T_SETTINGS, T_NEW, T_N };
 static int tSel = 0;
 static void startFlip();
 static int dieIdx = 5, dieCount = 1;
@@ -941,31 +873,31 @@ static void startRoll();
 static void screenTMenu(const Input &in) {
   audio::setMood(2);
   RingItem items[T_N] = {
-      {ICON_LIFE, nullptr},
       {ICON_D20, nullptr},
       {ICON_COIN, nullptr},
       {ICON_EXPERIENCE, REMAP_STAR_GOLD},
       {t.dayNight == game::DN_NIGHT ? ICON_NIGHT : ICON_DAY, t.dayNight ? nullptr : REMAP_DESAT},
-      {ICON_UNDO, nullptr},
+      {ICON_BACK, nullptr},
+      {ICON_REWIND, nullptr},
       {ICON_SETTINGS, nullptr},
       {ICON_TIMER, nullptr},
   };
-  if (in.hold || millis() - lastInputAt > 12000) {
-    go(ARENA);
+  if (in.hold || idleFor(12000)) {
+    go(OVERVIEW);
     return;
   }
   if (in.turn || in.tap || in.press) lastInputAt = millis();
   int act = ringInput(in, T_N, tSel);
   if (act >= 0) {
     switch (act) {
-      case T_BACK: audio::sfx(audio::SFX_BACK); go(ARENA); return;
+      case T_BACK: audio::sfx(audio::SFX_BACK); go(OVERVIEW); return;
       case T_DICE: audio::sfx(audio::SFX_SELECT); startRoll(); return;
       case T_COIN: audio::sfx(audio::SFX_SELECT); startFlip(); return;
       case T_STARTER: audio::sfx(audio::SFX_SELECT); startRoulette(); return;
       case T_DAYNIGHT:
         game::beginChange();
-        game::endBatch();
         t.dayNight = t.dayNight == game::DN_DAY ? game::DN_NIGHT : game::DN_DAY;
+        game::endBatch();
         audio::sfx(audio::SFX_TOGGLE_ON);
         break;
       case T_UNDO:
@@ -976,7 +908,7 @@ static void screenTMenu(const Input &in) {
         } else {
           audio::sfx(audio::SFX_TOGGLE_OFF);
         }
-        go(ARENA);
+        go(OVERVIEW);
         return;
       case T_SETTINGS: audio::sfx(audio::SFX_SELECT); go(SETTINGS); return;
       case T_NEW:
@@ -989,23 +921,51 @@ static void screenTMenu(const Input &in) {
 
   levels(SWIRL_LV[(millis() / 100) % 24], STEPS_TITLE, 29);
   drawRing(items, T_N, tSel, RAMP_B);
-  static const char *names[T_N] = {"BACK", "DICE", "COIN", "WHO STARTS", "DAY/NIGHT", "UNDO",
+  static const char *names[T_N] = {"DICE", "COIN", "WHO STARTS", "DAY/NIGHT", "BACK", "UNDO",
                                    "SETTINGS", "NEW GAME"};
   char sub[12] = "";
   switch (tSel) {
     case T_DAYNIGHT:
       snprintf(sub, sizeof sub, "%s", t.dayNight == game::DN_OFF ? "OFF" : (t.dayNight == game::DN_DAY ? "DAY" : "NIGHT"));
       break;
-    case T_STARTER: snprintf(sub, sizeof sub, "ROUND %d", t.round); break;
+    case T_UNDO: {
+      const game::Table *old = game::peekUndo();
+      snprintf(sub, sizeof sub, "NOTHING");
+      if (!old) break;
+      bool found = false;
+      for (int p = 0; p < t.players && !found; ++p) {
+        int d = t.life[p] - old->life[p];
+        if (d) { snprintf(sub, sizeof sub, "P%d %+d", p + 1, d); found = true; }
+      }
+      static const char *counterNames[] = {"PSN", "EN", "EXP", "RAD"};
+      for (int p = 0; p < t.players && !found; ++p)
+        for (int c = 0; c < game::NCOUNTERS && !found; ++c) {
+          int d = t.ctr[c][p] - old->ctr[c][p];
+          if (d) { snprintf(sub, sizeof sub, "P%d %s%+d", p + 1, counterNames[c], d); found = true; }
+        }
+      if (!found && t.monarch != old->monarch) {
+        if (old->monarch < 0) snprintf(sub, sizeof sub, "CROWN OFF");
+        else snprintf(sub, sizeof sub, "CROWN P%d", old->monarch + 1);
+      } else if (!found && t.initiative != old->initiative) {
+        if (old->initiative < 0) snprintf(sub, sizeof sub, "INIT OFF");
+        else snprintf(sub, sizeof sub, "INIT P%d", old->initiative + 1);
+      } else if (!found && t.blessing != old->blessing) {
+        for (int p = 0; p < t.players; ++p)
+          if ((t.blessing ^ old->blessing) & (1 << p)) { snprintf(sub, sizeof sub, "P%d BLESS", p + 1); break; }
+      } else if (!found && t.dayNight != old->dayNight) {
+        snprintf(sub, sizeof sub, "TO %s", old->dayNight == game::DN_OFF ? "OFF" : old->dayNight == game::DN_DAY ? "DAY" : "NIGHT");
+      }
+      break;
+    }
     default: break;
   }
-  textC(names[tSel], 60, 66);
-  if (sub[0]) textC(sub, 60, 78, 1, REMAP_GOLD);
+  textC(names[tSel], 60, 58);
+  if (sub[0]) textC(sub, 60, 70, 1, tSel == T_UNDO ? REMAP_RED : REMAP_GOLD);
 }
 
 // Settings ----------------------------------------------------------------------
 
-enum SItem { S_BACK, S_MUSIC, S_VOLUME, S_OUTPUT, S_MULT, S_BRIGHT, S_CRT, S_ROTATE, S_KNOB, S_RESET, S_N };
+enum SItem { S_MUSIC, S_VOLUME, S_OUTPUT, S_MULT, S_BRIGHT, S_BACK, S_CRT, S_KNOB, S_CONTROLS, S_RESET, S_HINTS, S_N };
 static int sSel = 0;
 static uint32_t resetArmedAt = 0;
 static const uint8_t BRIGHTNESS[4] = {50, 100, 160, 230};
@@ -1018,45 +978,36 @@ static void applySettings() {
   audio::setVolume(st.volume);
   audio::setMusicEnabled(st.music);
 }
-
 static void screenSettings(const Input &in) {
   audio::setMood(2);
   auto &st = game::settings;
   RingItem items[S_N] = {
-      {ICON_LIFE, nullptr},
-      {ICON_MUSIC, st.music ? nullptr : REMAP_DESAT},
-      {ICON_SOUND, st.volume ? nullptr : REMAP_DESAT},
-      {ICON_MUSIC, REMAP_GOLD},
-      {ICON_ENERGY, REMAP_BOLT_RED},
-      {ICON_DAY, nullptr},
-      {ICON_SETTINGS, st.scanlines ? nullptr : REMAP_DESAT},
-      {ICON_PLAYER, st.rotate ? nullptr : REMAP_DESAT},
-      {ICON_UNDO, nullptr},
-      {ICON_DEFEATED, nullptr},
+      {ICON_MUSIC, st.music ? nullptr : REMAP_DESAT}, {ICON_SOUND, st.volume ? nullptr : REMAP_DESAT},
+      {ICON_MUSIC, REMAP_GOLD}, {ICON_ENERGY, REMAP_BOLT_RED}, {ICON_DAY, nullptr}, {ICON_BACK, nullptr},
+      {ICON_SETTINGS, st.scanlines ? nullptr : REMAP_DESAT}, {ICON_REWIND, nullptr},
+      {ICON_PLAYER, nullptr}, {ICON_DEFEATED, nullptr}, {ICON_MORE, nullptr},
   };
-  if (in.hold || millis() - lastInputAt > 20000) {
-    go(TMENU);
-    return;
-  }
-  if (in.turn || in.tap || in.press) lastInputAt = millis();
+  if (in.hold || idleFor(20000)) { go(TMENU); return; }
   int act = ringInput(in, S_N, sSel);
   if (act >= 0) {
     bool on = true;
+    if (act != S_RESET) resetArmedAt = 0;
     switch (act) {
       case S_BACK: audio::sfx(audio::SFX_BACK); go(TMENU); return;
       case S_MUSIC: on = st.music = !st.music; break;
       case S_VOLUME: st.volume = (st.volume + 1) % 4; on = st.volume; break;
-      case S_OUTPUT:  // CLASSIC -> SOFT -> UNIT SYNTH
+      case S_OUTPUT:
         st.output = st.output == audio::OUT_BUZZER ? audio::OUT_SOFT
                     : st.output == audio::OUT_SOFT ? audio::OUT_SYNTH : audio::OUT_BUZZER;
         break;
       case S_MULT: st.multStep = st.multStep == 5 ? 10 : 5; break;
       case S_BRIGHT: st.brightness = (st.brightness + 1) % 4; break;
       case S_CRT: on = st.scanlines = !st.scanlines; break;
-      case S_ROTATE: on = st.rotate = !st.rotate; break;
       case S_KNOB: st.knobReverse = !st.knobReverse; break;
+      case S_CONTROLS: controlsBack = SETTINGS; go(CONTROLS); return;
+      case S_HINTS: st.hints = (st.hints + 1) % 3; break;
       case S_RESET:
-        if (millis() - resetArmedAt < 3000) {
+        if (resetArmedAt && millis() - resetArmedAt < 3000) {
           game::resetSettings();
           resetArmedAt = 0;
           shake(3, 250);
@@ -1072,11 +1023,10 @@ static void screenSettings(const Input &in) {
     audio::sfx(on ? audio::SFX_TOGGLE_ON : audio::SFX_TOGGLE_OFF);
     ringMovedAt = millis();
   }
-
   levels(SWIRL_LV[(millis() / 100) % 24], STEPS_TITLE, 29);
   drawRing(items, S_N, sSel, RAMP_B);
-  static const char *names[S_N] = {"BACK", "MUSIC", "VOLUME", "SPEAKER", "MULT STEP",
-                                   "BRIGHTNESS", "CRT LINES", "AUTO-TURN", "KNOB DIR", "RESET"};
+  static const char *names[S_N] = {"MUSIC", "VOLUME", "SPEAKER", "MULT STEP", "BRIGHTNESS", "BACK",
+                                  "CRT LINES", "KNOB DIR", "CONTROLS", "RESET", "HINTS"};
   char sub[16] = "";
   switch (sSel) {
     case S_MUSIC: snprintf(sub, sizeof sub, "%s", st.music ? "ON" : "OFF"); break;
@@ -1087,13 +1037,34 @@ static void screenSettings(const Input &in) {
     case S_MULT: snprintf(sub, sizeof sub, "X%d", st.multStep); break;
     case S_BRIGHT: snprintf(sub, sizeof sub, "%d/4", st.brightness + 1); break;
     case S_CRT: snprintf(sub, sizeof sub, "%s", st.scanlines ? "ON" : "OFF"); break;
-    case S_ROTATE: snprintf(sub, sizeof sub, "%s", st.rotate ? "ON" : "OFF"); break;
     case S_KNOB: snprintf(sub, sizeof sub, "%s", st.knobReverse ? "REVERSED" : "NORMAL"); break;
-    case S_RESET: snprintf(sub, sizeof sub, "%s", millis() - resetArmedAt < 3000 ? "AGAIN?" : "DEFAULTS"); break;
+    case S_CONTROLS: snprintf(sub, sizeof sub, "HOW TO PLAY"); break;
+    case S_HINTS: snprintf(sub, sizeof sub, "%s", st.hints == game::HINTS_AUTO ? "AUTO" : st.hints == game::HINTS_ON ? "ON" : "OFF"); break;
+    case S_RESET: snprintf(sub, sizeof sub, "%s", resetArmedAt && millis() - resetArmedAt < 3000 ? "AGAIN?" : "DEFAULTS"); break;
     default: break;
   }
-  textC(names[sSel], 60, 66);
-  if (sub[0]) textC(sub, 60, 78, 1, sSel == S_MULT ? REMAP_RED : REMAP_GOLD);
+  textC(names[sSel], 60, 58);
+  if (sub[0]) textC(sub, 60, 70, 1, sSel == S_MULT ? REMAP_RED : REMAP_GOLD);
+}
+static void screenControls(const Input &in) {
+  if (in.press || in.hold || (in.tap && ui::pillHit(in.tx, in.ty, 97, "GOT IT"))) {
+    game::settings.seenControls = true;
+    game::saveSettings();
+    audio::sfx(audio::SFX_SELECT);
+    go(controlsBack);
+    return;
+  }
+  static const uint8_t neutral[] = {OUTLINE, DARK, DARK, MID, GRAY, LIGHT};
+  levels(SWIRL_LV[(millis() / 100) % 24], neutral, GRAY);
+  textC("CONTROLS", 60, 11, 1, REMAP_GOLD);
+  ui::hint("TURN", "CHANGE", 24);
+  ui::hint("PRESS", "OK", 37);
+  ui::hint("HOLD", "BACK/MENU", 50);
+  char mult[6];
+  snprintf(mult, sizeof mult, "X%d", game::settings.multStep);
+  ui::hint("HOLD+TURN", mult, 63);
+  ui::hint("TAP", "BUTTONS", 76);
+  ui::pill("GOT IT", 97, 35, 34);
 }
 
 // Dice --------------------------------------------------------------------------
@@ -1117,7 +1088,7 @@ static void screenDice(const Input &in) {
   uint32_t now = millis();
   bool rolling = now - screenAt < 650;
   if (in.hold) {
-    go(ARENA);
+    go(TMENU);
     return;
   }
   if (!rolling) {
@@ -1227,7 +1198,7 @@ static void screenCoin(const Input &in) {
   const uint32_t spinMs = 24 * 45;  // two full turns
   bool spinning = t0 < spinMs;
   if (in.hold) {
-    go(ARENA);
+    go(TMENU);
     return;
   }
   if (!spinning && (in.turn || in.tap || in.press)) {
@@ -1267,14 +1238,14 @@ static void afterSplash() {
   }
   // a second player may have died in the same batch
   checkEliminations();
-  if (screen != ELIM) go(ARENA);
+  if (screen != ELIM) go(OVERVIEW);
 }
 
 static void screenElim(const Input &in) {
   audio::setMood(1);
   uint32_t since = millis() - screenAt;
   if (since > 500 && (in.press || in.tap || in.hold || since > 5000)) {
-    screen = ARENA;  // lets checkEliminations queue the next one
+    screen = OVERVIEW;  // lets checkEliminations queue the next one
     afterSplash();
     return;
   }
@@ -1286,7 +1257,7 @@ static void screenElim(const Input &in) {
 static void screenVictory(const Input &in) {
   audio::setMood(0);
   if (millis() - screenAt > 600 && (in.press || in.tap || in.hold)) {
-    go(ARENA);
+    go(OVERVIEW);
     return;
   }
   levels(RAYS_LV[(millis() / 80) % 12], STEPS_VICTORY, -1);
@@ -1313,91 +1284,86 @@ static void dumpFramebuffer() {
 void setup() {
   auto cfg = M5.config();
   cfg.internal_spk = false;  // M5Unified's spk_task overflows its stack and boot-loops the Dial
-  M5Dial.begin(cfg, true /*encoder*/, false /*RFID*/);
+  M5Dial.begin(cfg, false /*encoder*/, false /*RFID*/);
+  encoder::begin(40, 41);
   Serial.begin(115200);
   Serial.setTxTimeoutMs(0);  // never block the render loop on an unread USB port
   pinMode(BUTTON_PIN, INPUT_PULLUP);
   lgfx::i2c::init(TOUCH_I2C_PORT, 11, 12);
 
   gfx::init();
+  ui::init();
   initRemaps();
   game::load();
   for (int p = 0; p < game::MAXP; ++p) shown[p] = t.life[p];
   for (int p = 0; p < t.players; ++p)
     if (game::dead(p)) elimMask |= 1 << p;
   victoryShown = game::alive() <= 1;
-  sel = t.turn;
+  sel = 0;
+  memset(lastCmdSrc, -1, sizeof lastCmdSrc);
 
   audio::begin(BUZZER_PIN);
   applySettings();
-  lastEnc = M5Dial.Encoder.read();
-  go(TITLE);
+  go(game::settings.seenControls ? TITLE : CONTROLS);
   Serial.println("lifedial: ready");
 }
 
 static uint32_t fpsFrames = 0, fpsAt = 0;
 static float fps = 0;
 
-void loop() {
-  Input in = pollInput();
-  if (in.mult) multAt = millis();
-  audio::update();
-
+static void drawScreen(const Input &in) {
   switch (screen) {
     case TITLE: screenTitle(in); break;
     case SETUP_PLAYERS: screenSetupPlayers(in); break;
     case SETUP_LIFE: screenSetupLife(in); break;
     case STARTER: screenStarter(in); break;
-    case ARENA: screenArena(in); break;
-    case PMENU: screenPMenu(in); break;
+    case OVERVIEW: screenOverview(in); break;
+    case PLAYER: screenPlayer(in); break;
+    case MORE: screenMore(in); break;
     case TMENU: screenTMenu(in); break;
     case SETTINGS: screenSettings(in); break;
-    case COUNTER: screenCounter(in); break;
-    case CMDR: screenCmdr(in); break;
+    case CONTROLS: screenControls(in); break;
+    case CMDR_AMOUNT: screenCmdrAmount(in); break;
+    case CMDR_SOURCE: screenCmdrSource(in); break;
     case DICE: screenDice(in); break;
     case COIN: screenCoin(in); break;
     case ELIM: screenElim(in); break;
     case VICTORY: screenVictory(in); break;
   }
-  // a screen may have switched mid-frame; draw the new one so nothing flashes
-  static Screen drawn = TITLE;
-  if (screen != drawn) {
-    drawn = screen;
-    Input none;
-    switch (screen) {
-      case TITLE: screenTitle(none); break;
-      case SETUP_PLAYERS: screenSetupPlayers(none); break;
-      case SETUP_LIFE: screenSetupLife(none); break;
-      case STARTER: screenStarter(none); break;
-      case ARENA: screenArena(none); break;
-      case PMENU: screenPMenu(none); break;
-      case TMENU: screenTMenu(none); break;
-      case SETTINGS: screenSettings(none); break;
-      case COUNTER: screenCounter(none); break;
-      case CMDR: screenCmdr(none); break;
-      case DICE: screenDice(none); break;
-      case COIN: screenCoin(none); break;
-      case ELIM: screenElim(none); break;
-      case VICTORY: screenVictory(none); break;
-    }
-  }
+}
 
-  setRotation(game::settings.rotate && t.started && screen != TITLE ? faceRotation(sel) : 0);
-  rot = game::settings.rotate && t.started && screen != TITLE ? faceRotation(sel) : 0;
+void loop() {
+  Input in = pollInput();
+  uint32_t now = millis();
+  if (in.mult) multAt = now;
+  if (in.tap) ui::touch(in.tx, in.ty, now);
+  if (in.turn || in.tap || in.press || in.hold) lastInputAt = now;
+  audio::update();
+  Screen before = screen;
+  drawScreen(in);
+  // Render transitions in this frame; tutorial dismissal never forwards its input.
+  for (int i = 0; i < 3 && screen != before; ++i) {
+    before = screen;
+    drawScreen(Input{});
+  }
+  ui::ripple(now);
   present();
   game::update();
 
   if (++fpsFrames == 60) {
-    uint32_t now = millis();
     fps = 60000.0f / (now - fpsAt);
     fpsAt = now;
     fpsFrames = 0;
   }
   if (in.dump) dumpFramebuffer();
   if (in.state)
-    Serial.printf("state screen=%s players=%d sel=%d turn=%d round=%d life=%d,%d,%d,%d,%d,%d,%d,%d "
-                  "poison=%d monarch=%d alive=%d fps=%.1f\n",
-                  SCREEN_NAMES[screen], t.players, sel, t.turn, t.round, t.life[0], t.life[1], t.life[2],
-                  t.life[3], t.life[4], t.life[5], t.life[6], t.life[7], t.ctr[game::POISON][sel], t.monarch,
-                  game::alive(), fps);
+    Serial.printf("state screen=%s players=%d sel=%d cursor=%d focus=%s cmdr_amount=%d cmdr_source=%d "
+                  "turn=%d round=%d life=%d,%d,%d,%d,%d,%d,%d,%d poison=%d monarch=%d alive=%d fps=%.1f "
+                  "hints=%d tipsSeen=%d tipDismissed=%d\n",
+                  SCREEN_NAMES[screen], t.players, sel, sel,
+                  focus < 0 ? "life" : focus == game::POISON ? "poison" : focus == game::ENERGY ? "energy" :
+                  focus == game::EXPERIENCE ? "experience" : "rad", cmdAmount, cmdSrc,
+                  t.turn, t.round, t.life[0], t.life[1], t.life[2], t.life[3], t.life[4], t.life[5],
+                  t.life[6], t.life[7], t.ctr[game::POISON][sel], t.monarch, game::alive(), fps,
+                  game::settings.hints, game::settings.tipsSeen, tipDismissed);
 }

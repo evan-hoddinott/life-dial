@@ -286,6 +286,33 @@
     "spriteSourceSize": { "x": 0, "y": 0, "w": 16, "h": 16 },
     "sourceSize": { "w": 16, "h": 16 },
     "duration": 100
+   },
+   {
+    "filename": "icons 32.aseprite",
+    "frame": { "x": 0, "y": 64, "w": 16, "h": 16 },
+    "rotated": false,
+    "trimmed": false,
+    "spriteSourceSize": { "x": 0, "y": 0, "w": 16, "h": 16 },
+    "sourceSize": { "w": 16, "h": 16 },
+    "duration": 100
+   },
+   {
+    "filename": "icons 33.aseprite",
+    "frame": { "x": 16, "y": 64, "w": 16, "h": 16 },
+    "rotated": false,
+    "trimmed": false,
+    "spriteSourceSize": { "x": 0, "y": 0, "w": 16, "h": 16 },
+    "sourceSize": { "w": 16, "h": 16 },
+    "duration": 100
+   },
+   {
+    "filename": "icons 34.aseprite",
+    "frame": { "x": 32, "y": 64, "w": 16, "h": 16 },
+    "rotated": false,
+    "trimmed": false,
+    "spriteSourceSize": { "x": 0, "y": 0, "w": 16, "h": 16 },
+    "sourceSize": { "w": 16, "h": 16 },
+    "duration": 100
    }
  ],
  "meta": {
@@ -293,7 +320,7 @@
   "version": "1.x-b3e34ac-dev",
   "image": "icons.png",
   "format": "I8",
-  "size": { "w": 128, "h": 64 },
+  "size": { "w": 128, "h": 80 },
   "scale": "1",
   "frameTags": [
    { "name": "life", "from": 0, "to": 0, "direction": "forward", "color": "#000000ff" },
@@ -322,12 +349,15 @@
    { "name": "d12", "from": 23, "to": 23, "direction": "forward", "color": "#000000ff" },
    { "name": "music", "from": 24, "to": 24, "direction": "forward", "color": "#000000ff" },
    { "name": "sound", "from": 25, "to": 25, "direction": "forward", "color": "#000000ff" },
-   { "name": "pip_W", "from": 26, "to": 26, "direction": "forward", "color": "#000000ff" },
-   { "name": "pip_U", "from": 27, "to": 27, "direction": "forward", "color": "#000000ff" },
-   { "name": "pip_B", "from": 28, "to": 28, "direction": "forward", "color": "#000000ff" },
-   { "name": "pip_R", "from": 29, "to": 29, "direction": "forward", "color": "#000000ff" },
-   { "name": "pip_G", "from": 30, "to": 30, "direction": "forward", "color": "#000000ff" },
-   { "name": "pip_C", "from": 31, "to": 31, "direction": "forward", "color": "#000000ff" }
+   { "name": "back", "from": 26, "to": 26, "direction": "forward", "color": "#000000ff" },
+   { "name": "rewind", "from": 27, "to": 27, "direction": "forward", "color": "#000000ff" },
+   { "name": "more", "from": 28, "to": 28, "direction": "forward", "color": "#000000ff" },
+   { "name": "pip_W", "from": 29, "to": 29, "direction": "forward", "color": "#000000ff" },
+   { "name": "pip_U", "from": 30, "to": 30, "direction": "forward", "color": "#000000ff" },
+   { "name": "pip_B", "from": 31, "to": 31, "direction": "forward", "color": "#000000ff" },
+   { "name": "pip_R", "from": 32, "to": 32, "direction": "forward", "color": "#000000ff" },
+   { "name": "pip_G", "from": 33, "to": 33, "direction": "forward", "color": "#000000ff" },
+   { "name": "pip_C", "from": 34, "to": 34, "direction": "forward", "color": "#000000ff" }
   ],
   "layers": [
    { "name": "icons", "opacity": 255, "blendMode": "normal" }

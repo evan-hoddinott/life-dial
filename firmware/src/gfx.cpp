@@ -13,7 +13,6 @@ static uint8_t seatRemaps[8][64];
 static const int NCOLORS = sizeof PALETTE_BE / sizeof PALETTE_BE[0];
 static uint16_t palDim[NCOLORS];  // scanline rows, ~80% brightness
 static bool scan = true;
-static int rotation = 0, appliedRotation = -1;
 static float shakeAmp = 0;
 static uint32_t shakeAt = 0, shakeMs = 0;
 static uint16_t lineBuf[2][240 * 16];
@@ -144,14 +143,9 @@ void shake(float amp, uint32_t ms) {
 
 void setScanlines(bool on) { scan = on; }
 bool scanlines() { return scan; }
-void setRotation(int r) { rotation = r & 3; }
 
 void present() {
   auto &d = M5Dial.Display;
-  if (rotation != appliedRotation) {
-    d.setRotation(rotation);
-    appliedRotation = rotation;
-  }
   int sx = 0, sy = 0;
   uint32_t t = millis() - shakeAt;
   if (t < shakeMs) {

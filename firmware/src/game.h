@@ -7,6 +7,7 @@ namespace game {
 constexpr int MAXP = 8;
 enum Counter : uint8_t { POISON, ENERGY, EXPERIENCE, RAD, NCOUNTERS };
 enum DayNight : uint8_t { DN_OFF, DN_DAY, DN_NIGHT };
+enum Hints : uint8_t { HINTS_AUTO, HINTS_ON, HINTS_OFF };
 
 struct Table {
   uint8_t version;
@@ -28,11 +29,13 @@ struct Settings {
   bool music;
   uint8_t volume;  // 0..3
   bool scanlines;
-  bool rotate;       // turn the screen to face the selected player
   uint8_t multStep;  // life per click while the knob is held: 5 or 10
   uint8_t brightness;  // 0..3
   bool knobReverse;
   uint8_t output;    // audio::Output
+  bool seenControls;
+  uint8_t tipsSeen;  // overview, player, commander source tutorials
+  uint8_t hints;     // Hints
 };
 void resetSettings();
 
@@ -52,6 +55,8 @@ bool batchActive();
 void endBatch();  // close the current batch so the next change is its own undo step
 uint32_t lastChange();
 bool undo();
+const Table *peekUndo();  // snapshot that the next undo will restore
+void markDirty();         // persist setup changes without adding undo history
 void clearHistory();
 
 void load();

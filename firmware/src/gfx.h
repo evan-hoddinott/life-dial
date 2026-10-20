@@ -36,7 +36,6 @@ void seatSteps(int seat, uint8_t out[6]);
 void shake(float amp, uint32_t ms);
 void setScanlines(bool on);
 bool scanlines();
-void setRotation(int r);  // 0..3, applied at the next present()
 void present();
 
 }  // namespace gfx
