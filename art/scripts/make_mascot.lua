@@ -99,9 +99,10 @@ local poses = {
   { "cheer", { eyes = "happy", mouth = "smile", dy = -1, sparkles = true }, 300 },
   { "tap", { eyes = "happy", mouth = "open", tapped = true }, 300 },
 }
+-- The ring with a face is the art on Sol's big intro card (and on his little one, below).
 local frames = {}
 for i, p in ipairs(poses) do frames[i] = { name = p[1], img = sol(p[2]), ms = p[3] } end
-L.sheet("mascot", frames, { gif = true })
+L.sheet("sol_ring", frames)
 
 -- Mana pips: "c" is colorless (what Sol taps for), "one" is the {1} on his card.
 local function pip(sym)
@@ -155,6 +156,104 @@ do
   for i = 1, #ty do F.glyph(img, ty:sub(i, i), 5 + (i - 1) * 6, 49, 1, P.DARK, P.MID) end
   box(4, 59, CW - 5, CH - 4, P.CREAM)  -- prompts: a keycap line at y 61, a text line at y 75
   L.sheet("sol_card", { { name = "card", img = img } })
+end
+
+-- Sol himself is a little Sol Ring card: gray artifact frame, SOL and the {1} in the name strip,
+-- the ring over a sunburst as the art with his face on its front band, and {T}: add two colorless
+-- in the bottom strip. 24x32 in a 34x34 cell so "tap" (the whole card turned 90 degrees clockwise,
+-- the way you tap a real card) shares the anchor. One frame per pose, same names as the ring.
+do
+  local CW, CH, CELL = 24, 32, 34
+  -- 3x5 caps for the name strip; the 5x7 font doesn't fit
+  local MICRO = {
+    S = { "###", "#..", "###", "..#", "###" },
+    O = { "###", "#.#", "#.#", "#.#", "###" },
+    L = { "#..", "#..", "#..", "#..", "###" },
+  }
+  local function card(opts)
+    local img = L.image(CW, CH)
+    for y = 0, CH - 1 do for x = 0, CW - 1 do
+      local corner = (x == 0 or x == CW - 1) and (y == 0 or y == CH - 1)
+      if not corner then
+        local c
+        if x == 0 or y == 0 or x == CW - 1 or y == CH - 1 then c = P.OUTLINE
+        elseif x == 1 or y == 1 or x == CW - 2 or y == CH - 2 then c = (x + y) % 5 == 0 and P.PALE or P.LIGHT
+        elseif y <= 7 or y >= CH - 8 then c = P.SHADOW  -- name strip, text strip
+        else
+          local a = math.atan(y + 0.5 - 15, x + 0.5 - CW / 2)
+          local d = math.sqrt((x + 0.5 - CW / 2) ^ 2 + (y + 0.5 - 15) ^ 2)
+          local ray = math.floor((a + math.pi) / (2 * math.pi) * 12) % 2 == 0
+          local v = (ray and 1.0 or 0.62) - d / 22 + L.dither(x, y) * 0.25
+          c = v > 0.78 and GOLD[4] or v > 0.55 and GOLD[3] or v > 0.32 and GOLD[2] or GOLD[1]
+        end
+        img:drawPixel(x, y, c)
+      end
+    end end
+    for i, ch in ipairs({ "S", "O", "L" }) do
+      for y, row in ipairs(MICRO[ch]) do for x = 1, 3 do
+        if row:sub(x, x) == "#" then img:drawPixel(3 + (i - 1) * 4 + x - 1, 2 + y, P.CREAM) end
+      end end
+    end
+    for y = 0, 4 do for x = 0, 4 do  -- the {1}
+      if (x - 2) ^ 2 + (y - 2) ^ 2 <= 5 then img:drawPixel(CW - 8 + x, 2 + y, P.LIGHT) end
+    end end
+    for _, p in ipairs({ { 2, 1 }, { 2, 2 }, { 2, 3 }, { 1, 1 } }) do img:drawPixel(CW - 8 + p[1], 2 + p[2], P.SHADOW) end
+    for _, dx in ipairs({ 7, 13 }) do  -- {C}{C}
+      for _, p in ipairs({ { 1, 0 }, { 0, 1 }, { 2, 1 }, { 1, 2 } }) do img:drawPixel(dx + p[1], CH - 6 + p[2], P.LIGHT) end
+      img:drawPixel(dx + 1, CH - 5, P.GRAY)
+    end
+    -- the ring, the face on its front band
+    local rx, ry = CW / 2, 16.5
+    for y = 8, CH - 9 do for x = 2, CW - 3 do
+      local px, py = x + 0.5, y + 0.5
+      local o = ((px - rx) / 9) ^ 2 + ((py - ry) / 6.6) ^ 2
+      local i = ((px - rx) / 5.6) ^ 2 + ((py - ry + 2.6) / 2.4) ^ 2
+      if o <= 1 and i > 1 then
+        local c = py < ry - 2.6 and (o > 0.7 and GOLD[4] or GOLD[2])
+            or (py < ry + 0.5 and GOLD[5] or py < ry + 3.5 and GOLD[4] or GOLD[3])
+        img:drawPixel(x, y, c)
+      elseif o <= 1.3 then img:drawPixel(x, y, P.OUTLINE)
+      end
+      if i <= 1 then img:drawPixel(x, y, P.SHADOW) end
+    end end
+    local ey, e = 17, opts.eyes or "open"
+    for _, ex in ipairs({ 8, 14 }) do
+      if e == "open" or e == "side" then
+        img:drawPixel(ex, ey, P.SHADOW); img:drawPixel(ex + 1, ey, P.SHADOW)
+        img:drawPixel(ex, ey + 1, P.SHADOW); img:drawPixel(ex + 1, ey + 1, P.SHADOW)
+        img:drawPixel(e == "side" and ex + 1 or ex, ey, P.CREAM)
+      elseif e == "blink" then
+        img:drawPixel(ex, ey + 1, P.SHADOW); img:drawPixel(ex + 1, ey + 1, P.SHADOW)
+      elseif e == "happy" then
+        img:drawPixel(ex - 1, ey + 1, P.SHADOW); img:drawPixel(ex, ey, P.SHADOW)
+        img:drawPixel(ex + 1, ey, P.SHADOW); img:drawPixel(ex + 2, ey + 1, P.SHADOW)
+      end
+    end
+    local m, my = opts.mouth or "none", 20
+    if m == "open" then
+      for _, p in ipairs({ { 11, 0 }, { 12, 0 }, { 11, 1 }, { 12, 1 } }) do img:drawPixel(p[1], my + p[2], P.SHADOW) end
+    elseif m == "smile" then
+      for _, p in ipairs({ { 10, 0 }, { 11, 1 }, { 12, 1 }, { 13, 0 } }) do img:drawPixel(p[1], my + p[2], P.SHADOW) end
+    elseif m == "flat" then
+      img:drawPixel(11, my + 1, P.SHADOW); img:drawPixel(12, my + 1, P.SHADOW)
+    end
+    if opts.tapped then
+      local rot = L.image(CH, CW)
+      for y = 0, CH - 1 do for x = 0, CW - 1 do
+        local c = img:getPixel(x, y)
+        if c ~= 0 then rot:drawPixel(CH - 1 - y, x, c) end
+      end end
+      img = rot
+    end
+    local out = L.image(CELL, CELL)
+    L.blit(out, img, (CELL - img.width) // 2, (CELL - img.height) // 2 - 1 + (opts.dy or 0))
+    L.shadow(out, 1)
+    if opts.sparkles then sparkle(out, 2, 4, true); sparkle(out, 31, 3, false); sparkle(out, 31, 26, false) end
+    return out
+  end
+  local cards = {}
+  for i, p in ipairs(poses) do cards[i] = { name = p[1], img = card(p[2]), ms = p[3] } end
+  L.sheet("mascot", cards, { gif = true })
 end
 
 -- The tutorial's pointing finger. Tip is the top of the index finger, 4 px in from the

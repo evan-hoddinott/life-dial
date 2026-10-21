@@ -2,7 +2,7 @@
 # Regenerate every sprite and export from the Lua sources.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-for s in palette digits bg icons font fx screens callouts extras mascot; do
+for s in palette digits bg icons font fx screens callouts extras mascot dial; do
   aseprite -b --script-param root="$PWD" --script "scripts/make_${s}.lua"
 done
 aseprite -b --script-param root="$PWD" --script-param scale=3 --script-param name=digits_md --script scripts/make_digits.lua

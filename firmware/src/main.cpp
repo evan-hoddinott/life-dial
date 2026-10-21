@@ -35,6 +35,7 @@ static uint32_t frameWallAt = 0;
 
 static bool btnDown = false, holdFired = false;
 static uint32_t btnAt = 0;
+static const int HOLD_MS = 700;
 static bool touchDown = false;
 static int touchX0, touchY0, touchX, touchY;
 static uint32_t touchAt = 0;
@@ -105,11 +106,12 @@ static Input pollInput() {
   int steps = encoder::read();
   in.turn += steps * ENC_DIR * (game::settings.knobReverse ? -1 : 1);
 
-  if (b && !holdFired && now - btnAt > 700) {
+  if (b && !holdFired && now - btnAt > HOLD_MS) {
     in.hold = true;
     holdFired = true;
   }
   if (!b && btnDown && !holdFired && now - btnAt > 20) in.press = true;
+  if (b) in.held = max(1, (int)(now - btnAt));
   btnDown = b;
 
   int x, y;
@@ -588,7 +590,8 @@ static int setupPlayers = 4;
 static const int LIFE_OPTIONS[] = {20, 25, 30, 40};
 static int lifeOpt = 3;
 
-static void startTour();
+static void startTour(tour::Chapter chapter = tour::FULL);
+static tour::View tourView();
 static void startRoulette();
 
 static void screenTitle(const Input &in) {
@@ -955,12 +958,14 @@ static void activateHand(int slot) {
       focus = -1;
       pickMode = false;
       ringMovedAt = nowMs();
+      if (burn) tour::coach(tour::HEART, tourView());
       break;
     case 1:
       cmdAmount = lastCmdAmount;
       cmdSrc = lastAttacker >= 0 && lastAttacker != sel && lastAttacker < t.players ? lastAttacker : lastCmdSrc[sel];
       if (cmdSrc < 0 || cmdSrc == sel || cmdSrc >= t.players) cmdSrc = (sel + 1) % t.players;
       go(CMDR_AMOUNT);
+      tour::coach(tour::CMDR, tourView());
       break;
     case 2: game::endBatch(); focus = game::POISON; pickMode = false; ringMovedAt = nowMs(); break;
     case 3: go(OVERVIEW); break;
@@ -969,6 +974,7 @@ static void activateHand(int slot) {
       game::settings.multStep = game::settings.multStep == 1 ? 5 : game::settings.multStep == 5 ? 10 : 1;
       ringMovedAt = nowMs();
       audio::sfx(audio::SFX_TOGGLE_ON);
+      tour::coach(tour::MULT, tourView());
       break;
     case 5: toggleHolder(t.monarch); break;
     case 6: go(MORE); break;
@@ -1068,11 +1074,23 @@ static void screenPlayer(const Input &raw) {
   if (!pickMode) ui::chevrons(v, y, 55);
   if (pickMode) ui::hint("TURN", "PICK", 60);
   else if (burn) {
-    // "EACH OPP" and the MULT chip share the line under the number.
-    int tw = textWidth("EACH OPP"), cw = multVisible() ? textWidth(game::settings.multStep == 10 ? "X10" : "X5") + 7 : 0;
-    int x = 60 - (tw + cw) / 2;
-    text("EACH OPP", x, 61, 1, REMAP_GRAY);
-    if (cw) drawMultChip(x + tw + 3, 61);
+    // Target dots and the MULT chip share the line under the number.
+    int targets = 0;
+    for (int p = 0; p < t.players; ++p)
+      if (p != sel && !game::dead(p)) ++targets;
+    int tw = textWidth("HITS"), dw = targets ? 3 + targets * 8 - 1 : 0;
+    int cw = multVisible() ? textWidth(game::settings.multStep == 10 ? "X10" : "X5") + 7 : 0;
+    int x = 60 - (tw + dw + cw) / 2;
+    text("HITS", x, 61, 1, REMAP_GRAY);
+    int dx = x + tw + 6;
+    for (int p = 0; p < t.players; ++p) {
+      if (p == sel || game::dead(p)) continue;
+      fillCircle(dx, 65, 3, OUTLINE);
+      fillCircle(dx, 65, 2, seatRamp(p)[1]);
+      px(dx - 1, 64, seatRamp(p)[2]);
+      dx += 8;
+    }
+    if (cw) drawMultChip(x + tw + dw + 3, 61);
   } else if (focus < 0 && batchSeat == sel && game::batchActive() && batchDelta) {
     char delta[12];
     snprintf(delta, sizeof delta, "%+d", batchDelta);
@@ -1374,7 +1392,7 @@ static void screenSettings(const Input &in) {
       case S_BRIGHT: st.brightness = (st.brightness + 1) % 4; break;
       case S_CRT: on = st.scanlines = !st.scanlines; break;
       case S_KNOB: st.knobReverse = !st.knobReverse; break;
-      case S_CONTROLS: startTour(); return;
+      case S_CONTROLS: go(HELP); return;
       case S_HINTS: st.hints = (st.hints + 1) % 3; break;
       case S_RESET:
         if (resetArmedAt && nowMs() - resetArmedAt < 3000) {
@@ -1396,7 +1414,7 @@ static void screenSettings(const Input &in) {
   levels(SWIRL_LV[swirlFrame()], STEPS_TITLE, 29);
   drawRing(items, S_N, sSel, RAMP_B);
   static const char *names[S_N] = {"MUSIC", "VOLUME", "SPEAKER", "BRIGHTNESS", "CRT LINES", "BACK",
-                                  "KNOB DIR", "TOUR", "RESET", "HINTS"};
+                                  "KNOB DIR", "HELP", "RESET", "HINTS"};
   char sub[16] = "";
   switch (sSel) {
     case S_MUSIC: snprintf(sub, sizeof sub, "%s", st.music ? "ON" : "OFF"); break;
@@ -1407,13 +1425,39 @@ static void screenSettings(const Input &in) {
     case S_BRIGHT: snprintf(sub, sizeof sub, "%d/4", st.brightness + 1); break;
     case S_CRT: snprintf(sub, sizeof sub, "%s", st.scanlines ? "ON" : "OFF"); break;
     case S_KNOB: snprintf(sub, sizeof sub, "%s", st.knobReverse ? "REVERSED" : "NORMAL"); break;
-    case S_CONTROLS: snprintf(sub, sizeof sub, "HELP"); break;
+    case S_CONTROLS: snprintf(sub, sizeof sub, "CHAPTERS"); break;
     case S_HINTS: snprintf(sub, sizeof sub, "%s", st.hints == game::HINTS_AUTO ? "AUTO" : st.hints == game::HINTS_ON ? "ON" : "OFF"); break;
     case S_RESET: snprintf(sub, sizeof sub, "%s", resetArmedAt && nowMs() - resetArmedAt < 3000 ? "AGAIN?" : "DEFAULTS"); break;
     default: break;
   }
   textC(names[sSel], 60, 58);
   if (sub[0]) textC(sub, 60, 70, 1, REMAP_GOLD);
+}
+enum HItem { H_BASICS, H_TABLE, H_PLAYER, H_CMDR, H_HEART, H_MULT, H_MENU, H_FULL, H_CONTROLS, H_BACK, H_N };
+static int hSel = 0;
+static void screenHelp(const Input &in) {
+  static const RingItem items[H_N] = {
+      {ICON_REWIND, nullptr}, {ICON_PLAYER, nullptr}, {ICON_LIFE, nullptr},
+      {ICON_CMD_DAMAGE, nullptr}, {ICON_LIFE, REMAP_BLACK}, {ICON_D10, nullptr},
+      {ICON_MORE, nullptr}, {ICON_PIP_C, nullptr}, {ICON_SETTINGS, nullptr}, {ICON_BACK, nullptr},
+  };
+  static const char *names[H_N] = {"BASICS", "TABLE", "PLAYER", "CMDR", "HEART", "MULT",
+                                 "MENU", "FULL TOUR", "CONTROLS", "BACK"};
+  static const tour::Chapter chapters[] = {tour::INPUTS, tour::TABLE_PART, tour::PLAYER_PART,
+      tour::COMMANDER, tour::BURN, tour::MULTIPLIER, tour::TABLE_MENU, tour::FULL};
+  if (in.hold) { go(SETTINGS); return; }
+  int act = ringInput(in, H_N, hSel);
+  if (act >= 0) {
+    audio::sfx(audio::SFX_SELECT);
+    if (act == H_BACK) go(SETTINGS);
+    else if (act == H_CONTROLS) { controlsBack = HELP; go(CONTROLS); }
+    else startTour(chapters[act]);
+    return;
+  }
+  levels(SWIRL_LV[swirlFrame()], STEPS_TITLE, 29);
+  drawRing(items, H_N, hSel, RAMP_B);
+  textC("HELP", 60, 58);
+  textC(names[hSel], 60, 70, 1, REMAP_GOLD);
 }
 static void screenControls(const Input &in) {
   if (in.press || in.hold || (in.tap && ui::pillHit(in.tx, in.ty, 97, "GOT IT"))) {
@@ -1811,12 +1855,12 @@ static void clearTourFx() {
   swirlBoost = 0;
   shake(0, 0); gfx::kick(0, 0, 0);
 }
-static void startTour() {
+static void startTour(tour::Chapter chapter) {
   if (tour::active()) return;
   finishShot();  // a commander hit in flight lands on the real table first
   tourBack = {screen, sel, lastCmdAmount, lastAttacker, {}};
   memcpy(tourBack.sources, lastCmdSrc, sizeof lastCmdSrc);
-  tour::start();
+  tour::start(chapter);
   clearTourFx();
   sel = 1; focus = -1; cmdAmount = lastCmdAmount = 1; cmdSrc = 2;
   lastAttacker = -1; memset(lastCmdSrc, -1, sizeof lastCmdSrc);
@@ -1824,6 +1868,11 @@ static void startTour() {
   go(OVERVIEW);
 }
 static void restoreTour() {
+  if (tour::coaching()) {
+    tipDismissed = true;
+    lastInputAt = nowMs();
+    return;
+  }
   clearTourFx();
   // No go(): it would commit the real undo batch that was just restored.
   screen = tourBack.screen; sel = tourBack.sel; focus = -1; pickMode = false;
@@ -1883,6 +1932,7 @@ static void drawScreen(const Input &in) {
     case TMENU: screenTMenu(in); break;
     case SETTINGS: screenSettings(in); break;
     case CONTROLS: screenControls(in); break;
+    case HELP: screenHelp(in); break;
     case CMDR_AMOUNT: screenCmdrAmount(in); break;
     case CMDR_SOURCE: screenCmdrSource(in); break;
     case DICE: screenDice(in); break;
@@ -1914,6 +1964,55 @@ static void reportSerial(const Input &in) {
                   burn, burnAmount, toastAt && nowMs() - toastAt < TOAST_MS ? 1 : 0, dimmed,
                   tour::step(), tour::typing(), tour::demo(), tour::leaving(), tour::phase(), tour::celebrating());
   Serial.setTxTimeoutMs(0);
+}
+// While the button is down a ring fills around the bezel, so every HOLD shows how long is left.
+// It grows out of the press itself: the track dithers in and the fill eases in from zero, so a
+// quick click is only a faint tick. Letting go early drains it; a finished hold flashes, then fades.
+// Act 1's hold lesson draws its own.
+static const int RING_IN_MS = 160, RING_DRAIN_MS = 160, RING_FADE_MS = 200, RING_FLASH_MS = 120;
+static void drawHoldRing(int held) {
+  static ui::Point rim[360][4];
+  static bool ready = false;
+  static int lastFill = 0;
+  static bool lastFull = false;
+  static uint32_t releasedAt = 0;
+  if (!ready) {
+    ready = true;
+    for (int a = 0; a < 360; ++a)
+      for (int j = 0; j < 4; ++j) {
+        float t = (a - 90) * (float)M_PI / 180;
+        rim[a][j] = {60 + (int)lroundf(cosf(t) * (56 + j)), 60 + (int)lroundf(sinf(t) * (56 + j))};
+      }
+  }
+  uint32_t wall = millis();
+  int fill, level;  // level 0..4: how much of the ring is dithered in
+  bool full, flash = false;
+  if (held > 0) {
+    float p = min(1.0f, held / (float)HOLD_MS);
+    fill = (int)(360 * p * p);
+    full = held >= HOLD_MS;
+    flash = full && held - HOLD_MS < RING_FLASH_MS;
+    level = min(4, held * 4 / RING_IN_MS);
+    lastFill = fill; lastFull = full; releasedAt = 0;
+  } else {
+    if (!lastFill && !lastFull) return;
+    if (!releasedAt) releasedAt = wall;
+    int dt = wall - releasedAt, span = lastFull ? RING_FADE_MS : RING_DRAIN_MS;
+    if (dt >= span) { lastFill = 0; lastFull = false; releasedAt = 0; return; }
+    float u = 1 - dt / (float)span;
+    full = lastFull;
+    fill = full ? 360 : (int)(lastFill * u * u);
+    level = (int)ceilf(4 * u);
+  }
+  if (tour::active() && tour::step() < tour::INTRO) return;
+  for (int a = 0; a < 360; ++a)
+    for (int j = 1; j <= (flash ? 3 : 2); ++j) {
+      ui::Point q = rim[a][j];
+      if (((q.x & 1) + 2 * (q.y & 1) + 1) > level) continue;  // ordered dither for the fade
+      bool on = a < fill || full;
+      if (!on && ((a + j) & 1)) continue;
+      px(q.x, q.y, !on ? OUTLINE : flash ? CREAM : full ? 28 : 27);
+    }
 }
 static void countFrame(uint32_t wall) {
   if (++fpsFrames == 60) {
@@ -1991,7 +2090,8 @@ void loop() {
   }
   if (tour::active()) {
     Screen next = tour::update(tourView());
-    if (next != screen) {
+    if (!tour::active()) { restoreTour(); drawScreen(Input{}); }
+    else if (next != screen) {
       if (next == PLAYER) focus = -1;
       go(next);
       drawScreen(Input{});
@@ -2003,6 +2103,7 @@ void loop() {
   else if (screen == PLAYER) drawTip(TIP_PLAYER);
   else if (screen == CMDR_SOURCE) drawTip(TIP_SOURCE);
   if (tour::active()) tour::draw();
+  drawHoldRing(in.held);
   present();
   if (shotStage == SH_MUZZLE) { shotStage = SH_FLIGHT; shotAt = nowMs(); }
   else if (shotStage == SH_WHITE) { shotStage = SH_RETURN; shotAt = nowMs(); }
