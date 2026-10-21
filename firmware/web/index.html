@@ -2,164 +2,415 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0d0a14">
 <title>Life Dial</title>
+<meta name="description" content="A Balatro-flavoured MTG life counter for the M5Stack Dial, running its real firmware in your browser.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@400;600;700&display=swap" rel="stylesheet">
 <style>
+  /* Firmware palette (art/scripts/palette.lua) */
   :root {
-    --bg: #14121c; --ink: #e9e3d3; --dim: #8a8398; --orange: #ef7d1a; --orange-dk: #b4560b;
-    --size: min(86vw, 62vh, 440px);
+    --shadow: #0d0a14; --outline: #1a1426; --dark: #2e2340; --mid: #4a3a5e; --gray: #6e5f80;
+    --light: #a397b0; --pale: #d9d0dc; --cream: #f4f0e6;
+    --red-dk: #7a1c2a; --red: #c8323c; --red-lt: #ff5a4e;
+    --blue-dk: #1a4a80; --blue: #2a7fd4; --blue-lt: #4cb8ff;
+    --gold: #e8a020; --gold-lt: #ffd24a;
+    --orange-dk: #8a3a0c; --orange: #e0701a; --orange-lt: #ff9a3a;
+    --font: "Pixelify Sans", ui-monospace, monospace;
+    --dial: min(88vw, 72vh, 620px);
   }
   * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink);
-    font: 15px/1.45 ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
-  body { display: flex; flex-direction: column; align-items: center; justify-content: center;
-    gap: 22px; padding: 16px; touch-action: none; user-select: none; -webkit-user-select: none; overflow: hidden; }
-  h1 { margin: 0; font-size: 18px; letter-spacing: .2em; color: var(--orange); }
+  html, body { margin: 0; min-height: 100%; background: var(--shadow); color: var(--cream); font-family: var(--font); }
+  body { overflow-x: hidden; -webkit-tap-highlight-color: transparent; }
+  button { font: inherit; }
 
-  .dial { position: relative; width: var(--size); height: var(--size); border-radius: 50%;
-    background: radial-gradient(circle closest-side, #000 0 74%, #2a2730 74.5% 78%, transparent 78.5%), var(--orange);
-    box-shadow: 0 18px 40px #0009, inset 0 -6px 12px var(--orange-dk), inset 0 6px 10px #ffb36a; cursor: grab; }
-  .dial.turning { cursor: grabbing; }
-  .ridges { position: absolute; inset: 0; border-radius: 50%; pointer-events: none;
-    background: repeating-conic-gradient(#0000 0 4deg, #0002 4deg 7.25deg);
-    -webkit-mask: radial-gradient(circle closest-side, transparent 0 79%, #000 80% 99%, transparent 100%);
-            mask: radial-gradient(circle closest-side, transparent 0 79%, #000 80% 99%, transparent 100%); }
-  .m5 { position: absolute; left: 50%; bottom: 4%; transform: translateX(-50%);
-    font-weight: 800; font-size: calc(var(--size) * .045); color: #fff8; pointer-events: none; }
-  canvas { position: absolute; left: 50%; top: 50%; width: 72%; height: 72%; transform: translate(-50%, -50%);
-    border-radius: 50%; image-rendering: pixelated; background: #000; cursor: pointer; }
+  #swirl { position: fixed; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; z-index: 0; }
+  .crt { position: fixed; inset: 0; pointer-events: none; z-index: 3;
+    background:
+      repeating-linear-gradient(to bottom, #0000 0 2px, #0d0a1422 2px 4px),
+      radial-gradient(ellipse at center, #0000 55%, #0d0a14b0 100%); }
 
-  .row { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
-  button { font: inherit; color: var(--ink); background: #26222f; border: 1px solid #3a3446;
-    border-radius: 8px; padding: 9px 14px; cursor: pointer; touch-action: manipulation; }
-  button:hover { border-color: var(--orange); }
-  button.press { background: var(--orange); color: #1b1206; border-color: var(--orange); font-weight: 800;
-    min-width: 9em; }
-  button.press:active, button.press.down { background: var(--orange-dk); }
-  .help { color: var(--dim); font-size: 13px; text-align: center; max-width: 34em; }
-  .help b { color: var(--ink); font-weight: 600; }
+  main { position: relative; z-index: 1; min-height: 100vh; min-height: 100dvh; display: grid;
+    grid-template-columns: minmax(280px, 350px) auto; align-items: center; justify-content: center;
+    gap: clamp(24px, 5vw, 72px); padding: 24px 16px; }
 
-  .power { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center;
-    justify-content: center; gap: 14px; background: #0b0a10e8; z-index: 2; cursor: pointer; text-align: center; padding: 16px; }
-  .power big { font-size: 22px; color: var(--orange); letter-spacing: .15em; }
-  .power[hidden] { display: none; }
+  /* ---- Balatro-style side panel ---- */
+  .panel { background: var(--outline); border: 3px solid var(--mid); border-radius: 14px; padding: 18px;
+    box-shadow: 0 6px 0 var(--shadow), inset 0 0 0 3px var(--shadow); display: flex; flex-direction: column; gap: 14px; }
+  .title { margin: 0; text-align: center; font-weight: 700; font-size: clamp(40px, 6vw, 56px); line-height: 1;
+    letter-spacing: .04em; color: var(--cream); white-space: nowrap;
+    text-shadow: 3px 3px 0 var(--red), 6px 6px 0 var(--shadow); }
+  .title span { display: inline-block; animation: wob 2.4s ease-in-out infinite; animation-delay: calc(var(--i) * -.18s); }
+  @keyframes wob { 0%, 100% { transform: translateY(0) rotate(-2deg); } 50% { transform: translateY(-4px) rotate(2deg); } }
+  .sub { text-align: center; color: var(--light); font-size: 15px; margin-top: -4px; }
+  .sub b { color: var(--gold-lt); font-weight: 600; }
+
+  .card { background: var(--dark); border-radius: 10px; padding: 12px 12px 10px; box-shadow: inset 0 -3px 0 #0d0a1466; }
+  .card h2 { margin: 0 0 9px; font-size: 14px; font-weight: 600; letter-spacing: .12em; color: var(--gold-lt); text-align: center; }
+  .moves { display: grid; grid-template-columns: auto 1fr; gap: 7px 10px; align-items: center; margin: 0; }
+  .moves dt { justify-self: start; }
+  .moves dd { margin: 0; color: var(--pale); font-size: 15px; }
+  .key { display: inline-block; padding: 1px 7px 2px; border: 2px solid var(--light); border-radius: 4px;
+    color: var(--cream); font-weight: 600; font-size: 14px; background: var(--outline); white-space: nowrap; }
+
+  .buttons { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .btn { --c: var(--blue); --c-dk: var(--blue-dk); position: relative; border: 0; border-radius: 8px; color: var(--cream);
+    background: var(--c); padding: 12px 6px 10px; font-weight: 700; font-size: 17px; letter-spacing: .06em; cursor: pointer;
+    box-shadow: 0 5px 0 var(--c-dk), 0 5px 0 2px var(--shadow); text-shadow: 2px 2px 0 #0d0a1488;
+    transition: transform .08s, box-shadow .08s; touch-action: manipulation; }
+  .btn:hover { animation: jig .3s ease-in-out; }
+  .btn:active { transform: translateY(4px); box-shadow: 0 1px 0 var(--c-dk), 0 1px 0 2px var(--shadow); }
+  .btn:focus-visible { outline: 3px solid var(--gold-lt); outline-offset: 3px; }
+  .btn.orange { --c: var(--orange); --c-dk: var(--orange-dk); }
+  .btn.red { --c: var(--red); --c-dk: var(--red-dk); }
+  .btn.off { --c: var(--mid); --c-dk: var(--dark); color: var(--light); }
+  @keyframes jig { 25% { transform: rotate(-3deg) scale(1.04); } 75% { transform: rotate(3deg) scale(1.04); } }
+
+  .foot { text-align: center; color: var(--gray); font-size: 13px; }
+
+  /* ---- The Dial ---- */
+  .stage { position: relative; display: grid; place-items: center; perspective: 900px; }
+  .float { animation: bob 5s ease-in-out infinite; }
+  @keyframes bob { 0%, 100% { transform: translateY(0) rotate(-.6deg); } 50% { transform: translateY(-8px) rotate(.6deg); } }
+  #dial { display: block; width: var(--dial); height: var(--dial); image-rendering: pixelated; cursor: grab; outline: none;
+    touch-action: none; user-select: none; -webkit-user-select: none;
+    transform: rotateX(var(--tx, 0deg)) rotateY(var(--ty, 0deg)) translateY(var(--sink, 0px)) scale(var(--sc, 1));
+    transition: transform .12s ease-out, filter .12s;
+    filter: drop-shadow(0 calc(var(--dial) * .03 - var(--sink, 0px)) 0 #0d0a14cc); }
+  #dial.spinning { cursor: grabbing; }
+  #dial.down { --sink: 6px; --sc: .985; }
+  #dial.screen { cursor: pointer; }
+  .glow { position: absolute; width: calc(var(--dial) * 1.3); height: calc(var(--dial) * 1.3); border-radius: 50%;
+    background: radial-gradient(circle, #e0701a2e, #0000 62%); pointer-events: none; }
+
+  /* ---- PLAY card ---- */
+  .start { position: fixed; inset: 0; z-index: 4; display: grid; place-items: center; background: #0d0a1499; padding: 16px; }
+  .start[hidden] { display: none; }
+  .start .panel { align-items: center; padding: 26px 28px 30px; max-width: 360px; animation: pop .5s cubic-bezier(.3, 1.6, .5, 1); }
+  .start .btn { font-size: 30px; padding: 16px 52px 13px; --c: var(--red); --c-dk: var(--red-dk); }
+  .start p { margin: 0; text-align: center; color: var(--pale); font-size: 16px; line-height: 1.4; }
+  @keyframes pop { from { transform: scale(.6); opacity: 0; } }
+  .dropin { animation: dropin .7s cubic-bezier(.3, 1.5, .5, 1); }
+  @keyframes dropin { from { transform: translateY(-40px) scale(.7) rotate(-8deg); opacity: 0; } }
+
+  .title-m { display: none; }
+  .coarse { display: none; }
+  @media (pointer: coarse) { .fine { display: none; } .coarse { display: inline; } }
+  @media (max-width: 820px) {
+    main { grid-template-columns: 1fr; gap: 18px; padding-top: 18px; }
+    .title-m { display: block; order: 0; font-size: 44px; }
+    .stage { order: 1; }
+    .panel.side { order: 2; max-width: 460px; width: 100%; justify-self: center; }
+    .panel.side .title, .panel.side .sub { display: none; }
+    :root { --dial: min(92vw, 62vh, 520px); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .title span, .float, .btn:hover, .dropin, .start .panel { animation: none; }
+  }
 </style>
 </head>
 <body>
-<h1>LIFE DIAL</h1>
-<div class="dial" id="dial">
-  <div class="ridges" id="ridges"></div>
-  <canvas id="screen" width="240" height="240"></canvas>
-  <div class="m5">M5</div>
+<canvas id="swirl" aria-hidden="true"></canvas>
+<div class="crt"></div>
+
+<main>
+  <div class="title title-m" aria-hidden="true">LIFE DIAL</div>
+  <section class="panel side">
+    <h1 class="title">LIFE DIAL</h1>
+    <div class="sub">MTG life counter for the <b>M5Stack Dial</b></div>
+    <div class="card">
+      <h2>HOW TO PLAY</h2>
+      <dl class="moves">
+        <dt><span class="key">TURN</span></dt><dd><span class="fine">drag the ring, scroll, ← →</span><span class="coarse">drag around the ring</span></dd>
+        <dt><span class="key">PRESS</span></dt><dd><span class="fine">click the ring, space</span><span class="coarse">tap the ring</span></dd>
+        <dt><span class="key">HOLD</span></dt><dd>keep it pressed</dd>
+        <dt><span class="key">HOLD+TURN</span></dt><dd>hold still, then spin</dd>
+        <dt><span class="key">TAP</span></dt><dd>the screen</dd>
+      </dl>
+    </div>
+    <div class="buttons">
+      <button class="btn" id="tour" title="Replay the Sol tour">TOUR</button>
+      <button class="btn orange" id="sound">SOUND</button>
+      <button class="btn red" id="reset" title="Wipe this browser's table and settings">RESET</button>
+    </div>
+    <div class="foot">Real Dial firmware, compiled to WebAssembly<span id="build"></span></div>
+  </section>
+  <div class="stage" id="stage">
+    <div class="glow"></div>
+    <div class="float"><canvas id="dial" width="336" height="336" tabindex="0"
+      aria-label="Life Dial. Drag the ring to turn, click it to press, tap the screen."></canvas></div>
+  </div>
+</main>
+
+<div class="start" id="start">
+  <div class="panel">
+    <div class="title">LIFE DIAL</div>
+    <p>The same firmware as the real M5&nbsp;Dial,<br>running right here.</p>
+    <button class="btn" id="play">PLAY</button>
+  </div>
 </div>
-<div class="row">
-  <button class="press" id="press">PRESS</button>
-  <button id="sound">SOUND ON</button>
-  <button id="tour">TOUR</button>
-  <button id="reset">RESET</button>
-</div>
-<p class="help">
-  <b>Turn</b>: drag the orange ring, scroll, or ← →&nbsp; ·&nbsp;
-  <b>Press</b>: button or Space&nbsp; ·&nbsp;
-  <b>Hold</b>: keep it down&nbsp; ·&nbsp;
-  <b>Tap</b>: click the screen
-</p>
-<div class="power" id="power"><big>▶ POWER ON</big><span class="help">Same firmware as the real M5 Dial, compiled for your browser.</span></div>
 
 <script>
+"use strict";
 const $ = (id) => document.getElementById(id);
-const canvas = $("screen"), ctx = canvas.getContext("2d");
-const img = ctx.createImageData(240, 240), px = new Uint32Array(img.data.buffer);
-let audio = null, muted = false, angle = 0;
+for (const h of document.querySelectorAll(".title")) {
+  h.innerHTML = [...h.textContent].map((c, i) => c === " " ? " " : `<span style="--i:${i}">${c}</span>`).join("");
+}
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch {} },
+};
+const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-// Swapped RGB565 (as sent to the GC9A01) -> RGBA, once per frame after loop().
-function draw() {
+// ---------------------------------------------------------------------------
+// Firmware bridge (firmware/web/platform.cpp)
+const fw = {
+  ready: false,
+  turn(n) { if (this.ready) Module._web_turn(n); },
+  button(d) { if (this.ready) Module._web_button(d ? 1 : 0); },
+  touch(d, [x, y]) { if (this.ready) Module._web_touch(d ? 1 : 0, x, y); },
+  serial(cmd) { if (!this.ready) return; const s = Module.stringToNewUTF8(cmd); Module._web_serial(s); Module._free(s); },
+};
+
+// ---------------------------------------------------------------------------
+// The Dial, drawn in the firmware's pixel style at 168 logical px (2 device px
+// each): screen r 60 (the GC9A01's 240 device px), lip, orange face, knurled grip.
+const L = 168, C = L / 2, SCREEN_R = 60, LIP_R = 62.5, FACE_R = 74, GRIP_R = 83, OUT_R = 84;
+const BLOCKS = 24, DETENT = 360 / BLOCKS;
+const hex = (h) => [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
+const P = Object.fromEntries(Object.entries({
+  shadow: "0d0a14", outline: "1a1426", dark: "2e2340", mid: "4a3a5e", gray: "6e5f80", light: "a397b0",
+  o0: "3d1a08", o1: "8a3a0c", o2: "e0701a", o3: "ff9a3a", o4: "ffd08a",
+}).map(([k, v]) => [k, hex(v)]));
+const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map((v) => (v + .5) / 16);
+const dither = (x, y, t) => t > BAYER[(y & 3) * 4 + (x & 3)];
+
+// Per-pixel geometry, computed once.
+const R = new Float32Array(L * L), ANG = new Float32Array(L * L), LIT = new Float32Array(L * L);
+for (let y = 0; y < L; ++y) for (let x = 0; x < L; ++x) {
+  const i = y * L + x, dx = x + .5 - C, dy = y + .5 - C, r = Math.hypot(dx, dy);
+  R[i] = r; ANG[i] = Math.atan2(dy, dx) * 180 / Math.PI; LIT[i] = -(dx + dy) / (r * 1.414 || 1);  // light from top left
+}
+
+// Face markings: "M5" on the button below the screen, a ^ at the top.
+const GLYPH = { M: ["101", "111", "111", "101", "101"], 5: ["111", "100", "110", "001", "110"] };
+const marks = new Set();
+{
+  let x0 = C - 4;
+  for (const ch of "M5") {
+    GLYPH[ch].forEach((row, y) => [...row].forEach((b, x) => b === "1" && marks.add((C + 65 + y) * L + x0 + x)));
+    x0 += 5;
+  }
+  for (let i = 0; i < 3; ++i) { marks.add((C - 71 + i) * L + C - i - 1); marks.add((C - 71 + i) * L + C + i); }
+}
+
+const dial = $("dial"), dctx = dial.getContext("2d");
+const bez = document.createElement("canvas"); bez.width = bez.height = L;
+const bctx = bez.getContext("2d"), bimg = bctx.createImageData(L, L), bpx = bimg.data;
+const scr = document.createElement("canvas"); scr.width = scr.height = 240;
+const sctx = scr.getContext("2d"), simg = sctx.createImageData(240, 240), spx = new Uint32Array(simg.data.buffer);
+
+function put(i, c) { const j = i * 4; bpx[j] = c[0]; bpx[j + 1] = c[1]; bpx[j + 2] = c[2]; bpx[j + 3] = 255; }
+const DOWN = new Map([[P.o4, P.o3], [P.o3, P.o2], [P.o2, P.o1]]);
+
+function drawBezel(grip, pressed) {
+  for (let y = 0; y < L; ++y) for (let x = 0; x < L; ++x) {
+    const i = y * L + x, r = R[i], lit = LIT[i];
+    if (r >= OUT_R) { bpx[i * 4 + 3] = 0; continue; }
+    if (r < SCREEN_R + 1) { put(i, P.shadow); continue; }
+    if (r < LIP_R) { put(i, dither(x, y, .5 - lit * .5) ? P.dark : P.outline); continue; }
+    if (r < FACE_R) {
+      if (marks.has(i)) { put(i, P.o0); continue; }
+      let c = P.o2;
+      if (r < LIP_R + 1) c = P.o1;
+      else if (r > FACE_R - 1) c = lit > .2 ? P.o3 : P.o1;
+      else if (dither(x, y, lit * 1.4 - .25)) c = lit > .75 && dither(x, y, lit - .55) ? P.o4 : P.o3;
+      else if (dither(x, y, -lit * 1.2 - .45)) c = P.o1;
+      if (pressed) c = DOWN.get(c) || c;
+      put(i, c);
+      continue;
+    }
+    if (r < FACE_R + 1) { put(i, P.outline); continue; }
+    if (r >= GRIP_R) { put(i, P.shadow); continue; }
+    // knurled grip: BLOCKS blocks split by grooves, turning with the knob
+    const a = (((ANG[i] - grip) % 360) + 360) % 360;
+    const f = (a / DETENT) % 1, blk = Math.floor(a / DETENT);
+    if (f < .16) { put(i, P.outline); continue; }
+    const shade = lit + (f < .35 ? .35 : f > .85 ? -.35 : 0) + (blk & 1 ? .08 : -.08);
+    let c = P.mid;
+    if (r > GRIP_R - 1.4 && shade > -.2) c = P.light;
+    else if (dither(x, y, shade * 1.3 - .1)) c = P.gray;
+    else if (r < FACE_R + 2 || dither(x, y, -shade * 1.3 - .2)) c = P.dark;
+    put(i, c);
+  }
+  bctx.putImageData(bimg, 0, 0);
+}
+
+// Glass: a faint dithered crescent of highlight on the top left of the screen.
+const glare = document.createElement("canvas"); glare.width = glare.height = L;
+{
+  const g = glare.getContext("2d"), im = g.createImageData(L, L);
+  for (let y = 0; y < L; ++y) for (let x = 0; x < L; ++x) {
+    const i = y * L + x, r = R[i], a = ANG[i];
+    if (r > SCREEN_R - 1 || r < SCREEN_R - 6 || a < -170 || a > -100) continue;
+    if (!dither(x, y, (1 - Math.abs(a + 135) / 35) * .6)) continue;
+    im.data.set([244, 240, 230, 26], i * 4);
+  }
+  g.putImageData(im, 0, 0);
+}
+
+let gripShown = 0, gripTarget = 0, lastGrip = NaN, lastPressed = null;
+function render() {
+  requestAnimationFrame(render);
+  if (!drag || drag.mode === "pending" || drag.mode === "touch")
+    gripShown += (gripTarget - gripShown) * (reduceMotion ? 1 : .35);
+  if (Math.abs(gripShown - lastGrip) > .05 || buttonDown !== lastPressed) {
+    drawBezel(gripShown, buttonDown);
+    lastGrip = gripShown; lastPressed = buttonDown;
+  }
+  // firmware screen: byte-swapped RGB565, as pushed to the GC9A01 -> RGBA
   const src = new Uint16Array(Module.HEAPU16.buffer, Module._web_screen(), 240 * 240);
-  for (let i = 0; i < src.length; ++i) {
+  for (let i = 0; i < 57600; ++i) {
     const v = ((src[i] & 0xff) << 8) | (src[i] >> 8);
     const r = (v >> 11) & 31, g = (v >> 5) & 63, b = v & 31;
-    px[i] = 0xff000000 | (((b << 3) | (b >> 2)) << 16) | (((g << 2) | (g >> 4)) << 8) | ((r << 3) | (r >> 2));
+    spx[i] = 0xff000000 | (((b << 3) | (b >> 2)) << 16) | (((g << 2) | (g >> 4)) << 8) | ((r << 3) | (r >> 2));
   }
-  ctx.putImageData(img, 0, 0);
-  canvas.style.filter = `brightness(${Math.max(.15, Module._web_brightness() / 255)})`;
-  requestAnimationFrame(draw);
+  sctx.putImageData(simg, 0, 0);
+  dctx.imageSmoothingEnabled = false;
+  dctx.clearRect(0, 0, 336, 336);
+  dctx.drawImage(bez, 0, 0, 336, 336);
+  dctx.save();
+  dctx.beginPath(); dctx.arc(168, 168, 120, 0, Math.PI * 2); dctx.clip();
+  const bright = Math.max(.12, Module._web_brightness() / 255);
+  if (bright < .99) dctx.filter = `brightness(${bright})`;
+  dctx.drawImage(scr, 48, 48);
+  dctx.restore();
+  dctx.drawImage(glare, 0, 0, 336, 336);
 }
 
-// Knob: detents, with the ridges following along so it feels mechanical.
-const DETENT = 15;
+// ---------------------------------------------------------------------------
+// Input. Ring: click = press, hold still = hold, drag around = turn (also while
+// held: the firmware's press-and-turn). Screen: touch. Wheel, keys as extras.
+let drag = null, buttonDown = false, spinEnergy = 0, flash = 0;
+const HOLD_STILL_MS = 150, MOVE_DEG = 5;
+
+function setButton(d) {
+  if (buttonDown === d) return;
+  buttonDown = d;
+  fw.button(d);
+  dial.classList.toggle("down", d);
+  if (d) { flash = 1; buzz(8); }
+}
 function turn(n) {
   if (!n) return;
-  Module._web_turn(n);
-  angle += n * DETENT;
-  $("ridges").style.transform = `rotate(${angle}deg)`;
+  fw.turn(n);
+  if (!drag || drag.mode === "pending") gripTarget += n * DETENT;
+  spinEnergy = Math.min(4, spinEnergy + Math.abs(n) * .25);
+  buzz(3);
 }
+function buzz(ms) { if (drag && navigator.vibrate) try { navigator.vibrate(ms); } catch {} }
 
-const dial = $("dial");
-let drag = null;
-dial.addEventListener("pointerdown", (e) => {
-  if (e.target === canvas) return;
+function local(e) {
   const r = dial.getBoundingClientRect();
-  drag = { cx: r.left + r.width / 2, cy: r.top + r.height / 2, acc: 0, last: null };
-  drag.last = Math.atan2(e.clientY - drag.cy, e.clientX - drag.cx);
-  dial.setPointerCapture(e.pointerId);
-  dial.classList.add("turning");
+  const x = (e.clientX - r.left) / r.width * L, y = (e.clientY - r.top) / r.height * L;
+  return { x, y, r: Math.hypot(x - C, y - C), a: Math.atan2(y - C, x - C) * 180 / Math.PI };
+}
+const clamp = (v) => Math.max(0, Math.min(239, Math.round(v)));
+const toDevice = (p) => [clamp((p.x - (C - SCREEN_R)) * 2), clamp((p.y - (C - SCREEN_R)) * 2)];
+
+dial.addEventListener("pointerdown", (e) => {
+  if (!fw.ready || e.button > 0 || drag) return;
+  const p = local(e);
+  if (p.r > OUT_R + 2) return;
+  e.preventDefault();
+  try { dial.setPointerCapture(e.pointerId); } catch {}
+  if (p.r < SCREEN_R) {
+    drag = { mode: "touch", id: e.pointerId };
+    fw.touch(true, toDevice(p));
+    return;
+  }
+  drag = { mode: "pending", id: e.pointerId, last: p.a, moved: 0, acc: 0 };
+  drag.timer = setTimeout(() => { if (drag && drag.mode === "pending") { drag.mode = "hold"; setButton(true); } }, HOLD_STILL_MS);
 });
 dial.addEventListener("pointermove", (e) => {
-  if (!drag) return;
-  const a = Math.atan2(e.clientY - drag.cy, e.clientX - drag.cx);
-  let d = (a - drag.last) * 180 / Math.PI;
+  const p = local(e);
+  if (!drag) {  // cursor hint + a little Balatro tilt toward the pointer
+    dial.classList.toggle("screen", p.r < SCREEN_R);
+    if (!reduceMotion && e.pointerType === "mouse") {
+      dial.style.setProperty("--tx", `${(-(p.y - C) / C * 6).toFixed(2)}deg`);
+      dial.style.setProperty("--ty", `${((p.x - C) / C * 6).toFixed(2)}deg`);
+    }
+    return;
+  }
+  if (e.pointerId !== drag.id) return;
+  if (drag.mode === "touch") { fw.touch(true, toDevice(p)); return; }
+  let d = p.a - drag.last;
   if (d > 180) d -= 360;
   if (d < -180) d += 360;
-  drag.last = a;
+  drag.last = p.a;
+  if (drag.mode === "pending") {
+    drag.moved += d;
+    if (Math.abs(drag.moved) <= MOVE_DEG) return;
+    clearTimeout(drag.timer);
+    drag.mode = "spin";
+    dial.classList.add("spinning");
+    d = drag.moved;  // count the slop already turned
+  }
+  gripShown += d;
   drag.acc += d;
   const n = Math.trunc(drag.acc / DETENT);
   drag.acc -= n * DETENT;
   turn(n);
 });
-const endDrag = () => { drag = null; dial.classList.remove("turning"); };
-dial.addEventListener("pointerup", endDrag);
-dial.addEventListener("pointercancel", endDrag);
+function endPointer(e) {
+  if (!drag || e.pointerId !== drag.id) return;
+  clearTimeout(drag.timer);
+  const mode = drag.mode;
+  if (mode === "touch") fw.touch(false, toDevice(local(e)));
+  else if (mode === "pending") { setButton(true); setTimeout(() => setButton(false), 90); }  // click = press
+  else if (mode === "hold") setButton(false);
+  if (mode === "spin" || mode === "hold") gripTarget = gripShown - drag.acc + Math.round(drag.acc / DETENT) * DETENT;
+  if (mode === "spin" || mode === "hold") {  // a half-turned detent past the middle counts, like a real click
+    const n = Math.round(drag.acc / DETENT);
+    if (n) turn(n);
+  }
+  dial.classList.remove("spinning");
+  drag = null;
+}
+dial.addEventListener("pointerup", endPointer);
+dial.addEventListener("pointercancel", endPointer);
+dial.addEventListener("pointerleave", () => { if (!drag) { dial.style.setProperty("--tx", "0deg"); dial.style.setProperty("--ty", "0deg"); } });
+dial.addEventListener("contextmenu", (e) => e.preventDefault());
 
+// Wheel over the dial: scroll up = clockwise = up, the firmware's default.
 let wheelAcc = 0;
-dial.addEventListener("wheel", (e) => {
+$("stage").addEventListener("wheel", (e) => {
+  if (!fw.ready) return;
   e.preventDefault();
-  wheelAcc += e.deltaY;
-  const n = Math.trunc(wheelAcc / 60);
-  if (n) { wheelAcc -= n * 60; turn(-Math.sign(n)); }  // one detent per notch, scroll up = clockwise
+  wheelAcc -= e.deltaY * (e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 400 : 1);
+  const n = Math.trunc(wheelAcc / 50);
+  if (n) { wheelAcc -= n * 50; turn(Math.max(-4, Math.min(4, n))); }
 }, { passive: false });
 
-// Touchscreen: canvas px -> device px (0..239).
-function touch(e, down) {
-  const r = canvas.getBoundingClientRect();
-  Module._web_touch(down ? 1 : 0, Math.round((e.clientX - r.left) / r.width * 240),
-                    Math.round((e.clientY - r.top) / r.height * 240));
-}
-canvas.addEventListener("pointerdown", (e) => { canvas.setPointerCapture(e.pointerId); touch(e, true); });
-canvas.addEventListener("pointermove", (e) => { if (e.buttons) touch(e, true); });
-canvas.addEventListener("pointerup", (e) => touch(e, false));
-canvas.addEventListener("pointercancel", (e) => touch(e, false));
-
-// Knob press: the firmware times press vs hold itself, like the real G42 button.
-const press = $("press");
-const btn = (down) => { Module._web_button(down ? 1 : 0); press.classList.toggle("down", down); };
-press.addEventListener("pointerdown", (e) => { press.setPointerCapture(e.pointerId); btn(true); });
-press.addEventListener("pointerup", () => btn(false));
-press.addEventListener("pointercancel", () => btn(false));
-press.addEventListener("contextmenu", (e) => e.preventDefault());
-
 addEventListener("keydown", (e) => {
-  if (e.repeat && (e.key === " " || e.key === "Enter")) return e.preventDefault();
-  if (e.key === "ArrowRight" || e.key === "ArrowUp" || e.key === "d") turn(1);
-  else if (e.key === "ArrowLeft" || e.key === "ArrowDown" || e.key === "a") turn(-1);
-  else if (e.key === " " || e.key === "Enter") btn(true);
+  if (!fw.ready || !$("start").hidden) return;
+  const k = e.key;
+  if (k === " " || k === "Enter") { if (!e.repeat) setButton(true); }
+  else if (k === "ArrowRight" || k === "ArrowUp" || k === "d" || k === "w") turn(1);
+  else if (k === "ArrowLeft" || k === "ArrowDown" || k === "a" || k === "s") turn(-1);
   else return;
   e.preventDefault();
 });
-addEventListener("keyup", (e) => { if (e.key === " " || e.key === "Enter") btn(false); });
+addEventListener("keyup", (e) => { if (e.key === " " || e.key === "Enter") { e.preventDefault(); setButton(false); } });
+addEventListener("blur", () => setButton(false));
 
+// ---------------------------------------------------------------------------
 // Buzzer: the firmware's own 32 kHz sample ISR feeds WebAudio.
+let audio = null, muted = store.get("lifedial.web.muted") === "1";
 function startAudio() {
-  if (audio) return;
+  if (audio) return audio.ac.resume();
   try {
     const ac = new AudioContext({ sampleRate: 32000 });
     const N = 1024, buf = Module._malloc(N * 4);
@@ -168,26 +419,96 @@ function startAudio() {
       Module._web_audio(buf, N);
       ev.outputBuffer.getChannelData(0).set(new Float32Array(Module.HEAPF32.buffer, buf, N));
     };
-    const hp = new BiquadFilterNode(ac, { type: "highpass", frequency: 40 });  // the piezo has no DC
-    const gain = new GainNode(ac, { gain: muted ? 0 : 0.3 });
+    const hp = new BiquadFilterNode(ac, { type: "highpass", frequency: 40 });  // a piezo has no DC
+    const gain = new GainNode(ac, { gain: muted ? 0 : .28 });
     node.connect(hp).connect(gain).connect(ac.destination);
     audio = { ac, gain };
   } catch (err) { console.warn("no audio", err); }
 }
-$("sound").onclick = () => {
-  muted = !muted;
-  $("sound").textContent = muted ? "SOUND OFF" : "SOUND ON";
-  if (audio) audio.gain.gain.value = muted ? 0 : 0.3;
-};
-$("tour").onclick = () => { const s = Module.stringToNewUTF8("tour"); Module._web_serial(s); Module._free(s); };
-$("reset").onclick = () => {
-  if (!confirm("Wipe the table and settings stored in this browser?")) return;
-  for (const k of Object.keys(localStorage)) if (k.startsWith("lifedial.")) localStorage.removeItem(k);
+function showSound() {
+  $("sound").textContent = muted ? "MUTED" : "SOUND";
+  $("sound").classList.toggle("off", muted);
+  if (audio) audio.gain.gain.value = muted ? 0 : .28;
+}
+showSound();
+// Buttons give focus back to the page so space keeps pressing the Dial.
+const click = (id, fn) => $(id).addEventListener("click", (e) => { fn(e); e.currentTarget.blur(); });
+click("sound", () => { muted = !muted; store.set("lifedial.web.muted", muted ? "1" : "0"); showSound(); });
+click("tour", () => { fw.serial("tour"); flash = 1; });
+click("reset", () => {
+  if (!confirm("Wipe the table and settings saved in this browser?")) return;
+  try { for (const k of Object.keys(localStorage)) if (k.startsWith("lifedial.") && !k.startsWith("lifedial.web.")) localStorage.removeItem(k); } catch {}
   location.reload();
-};
-$("power").onclick = () => { $("power").hidden = true; startAudio(); audio?.ac.resume(); };
+});
+click("play", () => {
+  $("start").hidden = true;
+  startAudio();
+  $("stage").classList.add("dropin");
+});
+fetch("version.json").then((r) => r.json()).then((v) => { $("build").textContent = ` · ${v.sha}`; }).catch(() => {});
 
-var Module = { onRuntimeInitialized: () => requestAnimationFrame(draw) };
+// ---------------------------------------------------------------------------
+// Background: a Balatro-style paint swirl in the Dial's colors, dithered and
+// pixelated, that spins faster while you turn the knob and flashes on a press.
+(function swirl() {
+  const cv = $("swirl"), gl = cv.getContext("webgl", { antialias: false });
+  if (!gl) { cv.style.background = "#1a1426"; return; }
+  const vs = "attribute vec2 p; void main(){ gl_Position = vec4(p, 0., 1.); }";
+  const fs = `precision mediump float;
+    uniform vec2 res; uniform float t, spin, flash;
+    float b2(vec2 p) { return mod(2. * p.x + 3. * p.y, 4.); }  // 2x2 Bayer
+    float bayer(vec2 f) { vec2 p = mod(floor(f), 4.); return (4. * b2(mod(p, 2.)) + b2(floor(p / 2.)) + .5) / 16.; }
+    void main() {
+      vec2 uv = (gl_FragCoord.xy - .5 * res) / min(res.x, res.y);
+      float r = length(uv), a = atan(uv.y, uv.x);
+      float tw = t * .08 + spin;
+      a += 1.6 / (r + .35) * sin(tw * .7) + tw;
+      vec2 q = vec2(cos(a), sin(a)) * r;
+      for (int i = 0; i < 3; ++i) q += .35 * vec2(sin(q.y * 3. + tw * 1.3), cos(q.x * 3. - tw));
+      float v = .5 + .5 * sin(q.x * 4. + q.y * 2. + tw * 2.);
+      float w = .5 + .5 * sin(length(q) * 6. - tw * 3.);
+      float d = bayer(gl_FragCoord.xy);
+      vec3 shadow = vec3(.051, .039, .078), outl = vec3(.102, .078, .149), dark = vec3(.18, .137, .25);
+      vec3 red = vec3(.478, .11, .165), redl = vec3(.784, .196, .235), blue = vec3(.102, .29, .502), bluel = vec3(.165, .498, .831);
+      vec3 c = mix(shadow, outl, step(d, .6 + .4 * w));
+      if (v > .6 + .15 * d) c = mix(red, redl, step(d, (v - .6) * 2.4));
+      else if (v < .28 - .15 * d) c = mix(blue, bluel, step(d, (.28 - v) * 2.4));
+      else if (w > .7 + .2 * d) c = dark;
+      c = mix(c, vec3(.96, .94, .9), flash * step(d, .25) * .4);
+      gl_FragColor = vec4(c * .78 * (1. - .4 * smoothstep(.4, 1.1, r)), 1.);
+    }`;
+  const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) console.warn(gl.getShaderInfoLog(s)); return s; };
+  const pr = gl.createProgram();
+  gl.attachShader(pr, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(pr); gl.useProgram(pr);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  const loc = gl.getAttribLocation(pr, "p");
+  gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+  const uRes = gl.getUniformLocation(pr, "res"), uT = gl.getUniformLocation(pr, "t");
+  const uSpin = gl.getUniformLocation(pr, "spin"), uFlash = gl.getUniformLocation(pr, "flash");
+  const PIX = 5;  // css px per swirl pixel
+  function size() { cv.width = Math.ceil(innerWidth / PIX); cv.height = Math.ceil(innerHeight / PIX); gl.viewport(0, 0, cv.width, cv.height); }
+  size(); addEventListener("resize", size);
+  let spin = 0, last = performance.now();
+  (function frame(now) {
+    requestAnimationFrame(frame);
+    const dt = Math.min(.1, (now - last) / 1000); last = now;
+    spin += dt * spinEnergy * .9;
+    spinEnergy *= Math.exp(-dt * 2.2);
+    flash *= Math.exp(-dt * 6);
+    gl.uniform2f(uRes, cv.width, cv.height);
+    gl.uniform1f(uT, reduceMotion ? 0 : now / 1000);
+    gl.uniform1f(uSpin, spin);
+    gl.uniform1f(uFlash, flash);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  })(last);
+})();
+
+var Module = {
+  onRuntimeInitialized() { fw.ready = true; requestAnimationFrame(render); },
+};
 </script>
 <script src="dial.js"></script>
 </body>
