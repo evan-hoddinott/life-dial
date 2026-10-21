@@ -12,8 +12,8 @@ em++ -std=c++17 -O2 -Wall -Wno-format-truncation -Wno-missing-field-initializers
   -sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAPU16,HEAPF32,stringToNewUTF8 \
   -sINITIAL_MEMORY=33554432 -sENVIRONMENT=web \
   -o dist/dial.js
-cp index.html dist/
 sha=$(git rev-parse --short HEAD 2>/dev/null || echo dev)
-git diff --quiet HEAD -- .. 2>/dev/null || sha="$sha+"
+git diff --quiet HEAD -- .. 2>/dev/null || sha="$sha-dev"
+sed "s/__BUILD__/$sha/g" index.html > dist/index.html
 printf '{"sha":"%s","built":"%s"}\n' "$sha" "$(date -u +%FT%TZ)" > dist/version.json
 echo "built $(du -sh dist | cut -f1) in web/dist ($sha)"

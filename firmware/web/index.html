@@ -507,9 +507,10 @@ fetch("version.json").then((r) => r.json()).then((v) => { $("build").textContent
 })();
 
 var Module = {
+  locateFile: (path) => `${path}?v=__BUILD__`,  // build.sh stamps the commit so a deploy never mixes cached files
   onRuntimeInitialized() { fw.ready = true; requestAnimationFrame(render); },
 };
 </script>
-<script src="dial.js"></script>
+<script src="dial.js?v=__BUILD__"></script>
 </body>
 </html>
