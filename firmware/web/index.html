@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Life Dial</title>
+<style>
+  :root {
+    --bg: #14121c; --ink: #e9e3d3; --dim: #8a8398; --orange: #ef7d1a; --orange-dk: #b4560b;
+    --size: min(86vw, 62vh, 440px);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink);
+    font: 15px/1.45 ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+  body { display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 22px; padding: 16px; touch-action: none; user-select: none; -webkit-user-select: none; overflow: hidden; }
+  h1 { margin: 0; font-size: 18px; letter-spacing: .2em; color: var(--orange); }
+
+  .dial { position: relative; width: var(--size); height: var(--size); border-radius: 50%;
+    background: radial-gradient(circle closest-side, #000 0 74%, #2a2730 74.5% 78%, transparent 78.5%), var(--orange);
+    box-shadow: 0 18px 40px #0009, inset 0 -6px 12px var(--orange-dk), inset 0 6px 10px #ffb36a; cursor: grab; }
+  .dial.turning { cursor: grabbing; }
+  .ridges { position: absolute; inset: 0; border-radius: 50%; pointer-events: none;
+    background: repeating-conic-gradient(#0000 0 4deg, #0002 4deg 7.25deg);
+    -webkit-mask: radial-gradient(circle closest-side, transparent 0 79%, #000 80% 99%, transparent 100%);
+            mask: radial-gradient(circle closest-side, transparent 0 79%, #000 80% 99%, transparent 100%); }
+  .m5 { position: absolute; left: 50%; bottom: 4%; transform: translateX(-50%);
+    font-weight: 800; font-size: calc(var(--size) * .045); color: #fff8; pointer-events: none; }
+  canvas { position: absolute; left: 50%; top: 50%; width: 72%; height: 72%; transform: translate(-50%, -50%);
+    border-radius: 50%; image-rendering: pixelated; background: #000; cursor: pointer; }
+
+  .row { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+  button { font: inherit; color: var(--ink); background: #26222f; border: 1px solid #3a3446;
+    border-radius: 8px; padding: 9px 14px; cursor: pointer; touch-action: manipulation; }
+  button:hover { border-color: var(--orange); }
+  button.press { background: var(--orange); color: #1b1206; border-color: var(--orange); font-weight: 800;
+    min-width: 9em; }
+  button.press:active, button.press.down { background: var(--orange-dk); }
+  .help { color: var(--dim); font-size: 13px; text-align: center; max-width: 34em; }
+  .help b { color: var(--ink); font-weight: 600; }
+
+  .power { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center;
+    justify-content: center; gap: 14px; background: #0b0a10e8; z-index: 2; cursor: pointer; text-align: center; padding: 16px; }
+  .power big { font-size: 22px; color: var(--orange); letter-spacing: .15em; }
+  .power[hidden] { display: none; }
+</style>
+</head>
+<body>
+<h1>LIFE DIAL</h1>
+<div class="dial" id="dial">
+  <div class="ridges" id="ridges"></div>
+  <canvas id="screen" width="240" height="240"></canvas>
+  <div class="m5">M5</div>
+</div>
+<div class="row">
+  <button class="press" id="press">PRESS</button>
+  <button id="sound">SOUND ON</button>
+  <button id="tour">TOUR</button>
+  <button id="reset">RESET</button>
+</div>
+<p class="help">
+  <b>Turn</b>: drag the orange ring, scroll, or ← →&nbsp; ·&nbsp;
+  <b>Press</b>: button or Space&nbsp; ·&nbsp;
+  <b>Hold</b>: keep it down&nbsp; ·&nbsp;
+  <b>Tap</b>: click the screen
+</p>
+<div class="power" id="power"><big>▶ POWER ON</big><span class="help">Same firmware as the real M5 Dial, compiled for your browser.</span></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const canvas = $("screen"), ctx = canvas.getContext("2d");
+const img = ctx.createImageData(240, 240), px = new Uint32Array(img.data.buffer);
+let audio = null, muted = false, angle = 0;
+
+// Swapped RGB565 (as sent to the GC9A01) -> RGBA, once per frame after loop().
+function draw() {
+  const src = new Uint16Array(Module.HEAPU16.buffer, Module._web_screen(), 240 * 240);
+  for (let i = 0; i < src.length; ++i) {
+    const v = ((src[i] & 0xff) << 8) | (src[i] >> 8);
+    const r = (v >> 11) & 31, g = (v >> 5) & 63, b = v & 31;
+    px[i] = 0xff000000 | (((b << 3) | (b >> 2)) << 16) | (((g << 2) | (g >> 4)) << 8) | ((r << 3) | (r >> 2));
+  }
+  ctx.putImageData(img, 0, 0);
+  canvas.style.filter = `brightness(${Math.max(.15, Module._web_brightness() / 255)})`;
+  requestAnimationFrame(draw);
+}
+
+// Knob: detents, with the ridges following along so it feels mechanical.
+const DETENT = 15;
+function turn(n) {
+  if (!n) return;
+  Module._web_turn(n);
+  angle += n * DETENT;
+  $("ridges").style.transform = `rotate(${angle}deg)`;
+}
+
+const dial = $("dial");
+let drag = null;
+dial.addEventListener("pointerdown", (e) => {
+  if (e.target === canvas) return;
+  const r = dial.getBoundingClientRect();
+  drag = { cx: r.left + r.width / 2, cy: r.top + r.height / 2, acc: 0, last: null };
+  drag.last = Math.atan2(e.clientY - drag.cy, e.clientX - drag.cx);
+  dial.setPointerCapture(e.pointerId);
+  dial.classList.add("turning");
+});
+dial.addEventListener("pointermove", (e) => {
+  if (!drag) return;
+  const a = Math.atan2(e.clientY - drag.cy, e.clientX - drag.cx);
+  let d = (a - drag.last) * 180 / Math.PI;
+  if (d > 180) d -= 360;
+  if (d < -180) d += 360;
+  drag.last = a;
+  drag.acc += d;
+  const n = Math.trunc(drag.acc / DETENT);
+  drag.acc -= n * DETENT;
+  turn(n);
+});
+const endDrag = () => { drag = null; dial.classList.remove("turning"); };
+dial.addEventListener("pointerup", endDrag);
+dial.addEventListener("pointercancel", endDrag);
+
+let wheelAcc = 0;
+dial.addEventListener("wheel", (e) => {
+  e.preventDefault();
+  wheelAcc += e.deltaY;
+  const n = Math.trunc(wheelAcc / 60);
+  if (n) { wheelAcc -= n * 60; turn(-Math.sign(n)); }  // one detent per notch, scroll up = clockwise
+}, { passive: false });
+
+// Touchscreen: canvas px -> device px (0..239).
+function touch(e, down) {
+  const r = canvas.getBoundingClientRect();
+  Module._web_touch(down ? 1 : 0, Math.round((e.clientX - r.left) / r.width * 240),
+                    Math.round((e.clientY - r.top) / r.height * 240));
+}
+canvas.addEventListener("pointerdown", (e) => { canvas.setPointerCapture(e.pointerId); touch(e, true); });
+canvas.addEventListener("pointermove", (e) => { if (e.buttons) touch(e, true); });
+canvas.addEventListener("pointerup", (e) => touch(e, false));
+canvas.addEventListener("pointercancel", (e) => touch(e, false));
+
+// Knob press: the firmware times press vs hold itself, like the real G42 button.
+const press = $("press");
+const btn = (down) => { Module._web_button(down ? 1 : 0); press.classList.toggle("down", down); };
+press.addEventListener("pointerdown", (e) => { press.setPointerCapture(e.pointerId); btn(true); });
+press.addEventListener("pointerup", () => btn(false));
+press.addEventListener("pointercancel", () => btn(false));
+press.addEventListener("contextmenu", (e) => e.preventDefault());
+
+addEventListener("keydown", (e) => {
+  if (e.repeat && (e.key === " " || e.key === "Enter")) return e.preventDefault();
+  if (e.key === "ArrowRight" || e.key === "ArrowUp" || e.key === "d") turn(1);
+  else if (e.key === "ArrowLeft" || e.key === "ArrowDown" || e.key === "a") turn(-1);
+  else if (e.key === " " || e.key === "Enter") btn(true);
+  else return;
+  e.preventDefault();
+});
+addEventListener("keyup", (e) => { if (e.key === " " || e.key === "Enter") btn(false); });
+
+// Buzzer: the firmware's own 32 kHz sample ISR feeds WebAudio.
+function startAudio() {
+  if (audio) return;
+  try {
+    const ac = new AudioContext({ sampleRate: 32000 });
+    const N = 1024, buf = Module._malloc(N * 4);
+    const node = ac.createScriptProcessor(N, 0, 1);
+    node.onaudioprocess = (ev) => {
+      Module._web_audio(buf, N);
+      ev.outputBuffer.getChannelData(0).set(new Float32Array(Module.HEAPF32.buffer, buf, N));
+    };
+    const hp = new BiquadFilterNode(ac, { type: "highpass", frequency: 40 });  // the piezo has no DC
+    const gain = new GainNode(ac, { gain: muted ? 0 : 0.3 });
+    node.connect(hp).connect(gain).connect(ac.destination);
+    audio = { ac, gain };
+  } catch (err) { console.warn("no audio", err); }
+}
+$("sound").onclick = () => {
+  muted = !muted;
+  $("sound").textContent = muted ? "SOUND OFF" : "SOUND ON";
+  if (audio) audio.gain.gain.value = muted ? 0 : 0.3;
+};
+$("tour").onclick = () => { const s = Module.stringToNewUTF8("tour"); Module._web_serial(s); Module._free(s); };
+$("reset").onclick = () => {
+  if (!confirm("Wipe the table and settings stored in this browser?")) return;
+  for (const k of Object.keys(localStorage)) if (k.startsWith("lifedial.")) localStorage.removeItem(k);
+  location.reload();
+};
+$("power").onclick = () => { $("power").hidden = true; startAudio(); audio?.ac.resume(); };
+
+var Module = { onRuntimeInitialized: () => requestAnimationFrame(draw) };
+</script>
+<script src="dial.js"></script>
+</body>
+</html>
