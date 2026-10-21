@@ -20,6 +20,43 @@ static uint32_t lastChangeAt = 0, batches = 0;
 static bool dirty = false, batchOpen = false, clockDirty = false;
 static uint32_t clockAt = 0, clockRemainder = 0, savedAt = 0;
 static Preferences prefs;
+static bool practice = false;
+static struct {
+  Table table, history[HIST];
+  Settings settings;
+  int count;
+  uint32_t changeAt, batches, clockAt, remainder, savedAt, at;
+  bool dirty, open, clockDirty;
+} real;
+
+bool practicing() { return practice; }
+void beginPractice() {
+  if (practice) return;
+  memcpy(&real.table, &t, sizeof t);
+  memcpy(real.history, hist, sizeof hist);
+  real.settings = settings;
+  real.count = histN;
+  real.changeAt = lastChangeAt; real.batches = batches;
+  real.clockAt = clockAt; real.remainder = clockRemainder; real.savedAt = savedAt;
+  real.dirty = dirty; real.open = batchOpen; real.clockDirty = clockDirty;
+  real.at = millis();
+  practice = true;
+  newTable(4, 40);
+  t.started = true;
+  settings.multStep = 1;
+}
+void endPractice() {
+  if (!practice) return;
+  uint32_t dt = millis() - real.at;
+  memcpy(&t, &real.table, sizeof t);
+  memcpy(hist, real.history, sizeof hist);
+  settings = real.settings;
+  histN = real.count;
+  lastChangeAt = real.open || real.changeAt ? real.changeAt + dt : 0; batches = real.batches;
+  clockAt = real.clockAt + dt; clockRemainder = real.remainder; savedAt = real.savedAt + dt;
+  dirty = real.dirty; batchOpen = real.open; clockDirty = real.clockDirty;
+  practice = false;
+}
 
 void newTable(uint8_t players, int16_t startLife) {
   memset(&t, 0, sizeof t);
@@ -148,7 +185,7 @@ void resetSettings() {
   saveSettings();
 }
 
-void saveSettings() { prefs.putBytes("settings", &settings, sizeof settings); }
+void saveSettings() { if (!practice) prefs.putBytes("settings", &settings, sizeof settings); }
 
 static void updateClock() {
   uint32_t now = millis(), dt = now - clockAt;
@@ -170,6 +207,7 @@ void finish() {
 }
 
 void update() {
+  if (practice) return;
   updateClock();
   if (batchOpen && !batchActive()) endBatch();
   // The clock alone only reaches flash every few minutes: each NVS write stalls the frame.

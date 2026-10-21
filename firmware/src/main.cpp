@@ -6,7 +6,7 @@
 // previews amount and source before DEAL. HOLD unlocks the PLAYER hand;
 // its MULT chip sets the editing step (x1 / x5 / x10).
 // Serial test harness (115200): "+n" "-n" turn, "*n" turn, "b" press, "B" hold,
-// "t x y" tap (device px), "d" dump framebuffer, "s" print state.
+// "t x y" tap (device px), "d" dump framebuffer, "s" print state, "tour" practice tour.
 #include <M5Dial.h>
 
 #include "assets_gen.h"
@@ -15,6 +15,7 @@
 #include "gfx.h"
 #include "encoder.h"
 #include "ui.h"
+#include "tour.h"
 
 using namespace gfx;
 using game::t;
@@ -31,13 +32,6 @@ static uint32_t frameWallAt = 0;
 
 // ---------------------------------------------------------------------------
 // Input: hardware and the serial harness feed one event struct
-
-struct Input {
-  int turn = 0;
-  bool press = false, hold = false, tap = false;
-  int tx = 0, ty = 0;  // native (120px) coords
-  bool dump = false, state = false;
-};
 
 static bool btnDown = false, holdFired = false;
 static uint32_t btnAt = 0;
@@ -76,6 +70,7 @@ static void pollSerial(Input &in) {
     }
     serBuf[serLen] = 0;
     serLen = 0;
+    if (!strcmp(serBuf, "tour")) { in.tour = true; continue; }
     switch (serBuf[0]) {
       case '+': in.turn += serBuf[1] ? atoi(serBuf + 1) : 1; break;
       case '-': in.turn -= serBuf[1] ? atoi(serBuf + 1) : 1; break;
@@ -144,8 +139,6 @@ static Input pollInput() {
 // ---------------------------------------------------------------------------
 // Screen state and juice
 
-enum Screen { TITLE, SETUP_PLAYERS, SETUP_LIFE, STARTER, OVERVIEW, PLAYER, MORE, TMENU,
-              SETTINGS, CONTROLS, CMDR_AMOUNT, CMDR_SOURCE, DICE, COIN, ELIM, VICTORY, CMDR_MAP, SUMMARY };
 static const char *SCREEN_NAMES[] = {"title", "players", "life", "starter", "overview", "player", "more",
                                     "tmenu", "settings", "controls", "cmdr_amount", "cmdr_source",
                                     "dice", "coin", "elim", "victory", "cmdr_map", "summary"};
@@ -253,7 +246,7 @@ static void finishShot();
 static void updateShot();
 
 // Signed so a lastInputAt stamped after a caller's `now` reads as 0, not ~49 days.
-static bool idleFor(uint32_t ms) { return (int32_t)(nowMs() - lastInputAt) > (int32_t)ms; }
+static bool idleFor(uint32_t ms) { return !tour::active() && (int32_t)(nowMs() - lastInputAt) > (int32_t)ms; }
 
 static void go(Screen s) {
   if (screen != s) { game::endBatch(); tipDismissed = false; pickMode = false; }
@@ -595,6 +588,7 @@ static int setupPlayers = 4;
 static const int LIFE_OPTIONS[] = {20, 25, 30, 40};
 static int lifeOpt = 3;
 
+static void startTour();
 static void startRoulette();
 
 static void screenTitle(const Input &in) {
@@ -775,7 +769,7 @@ static void screenStarter(const Input &in) {
 // First visits consume one input to dismiss their tutorial, then stay learned.
 enum Tip { TIP_OVERVIEW = 1, TIP_PLAYER = 2, TIP_SOURCE = 4 };
 static bool tipVisible(uint8_t bit) {
-  return game::settings.hints != game::HINTS_OFF && !tipDismissed &&
+  return !tour::active() && game::settings.hints != game::HINTS_OFF && !tipDismissed &&
          (game::settings.hints == game::HINTS_ON || !(game::settings.tipsSeen & bit));
 }
 static bool tipInput(uint8_t bit, const Input &in) {
@@ -831,7 +825,8 @@ static void screenOverview(const Input &raw) {
   }
   // Undo shortcut: for a few seconds after any new batch, a rewind chip replaces the seat label.
   if (game::batchCount() != toastSeen) { toastSeen = game::batchCount(); toastAt = now; }
-  bool toast = toastAt && now - toastAt < TOAST_MS && !deathActive && game::peekUndo();
+  bool toast = ((toastAt && now - toastAt < TOAST_MS) ||
+                (tour::active() && tour::step() == tour::UNDO)) && !deathActive && game::peekUndo();
   if (toast && in.tap && (in.tx - 60) * (in.tx - 60) + (in.ty - 31) * (in.ty - 31) <= 10 * 10) {
     doUndo();
     return;
@@ -885,7 +880,7 @@ static void screenOverview(const Input &raw) {
   drawEmbers();
   if (toast) {
     // Blinks for its last second so its disappearance is never a surprise.
-    uint32_t left = TOAST_MS - (now - toastAt);
+    uint32_t left = tour::active() ? TOAST_MS : TOAST_MS - (now - toastAt);
     if (left > 1000 || (now / 120) % 2) ui::chipIcon({60, 31}, 8, ICON_REWIND, false, nullptr, 0, now, 0);
   } else seatLabel(sel, 60, 30);
   int y = 43 + popLift(now - popAt, 3);
@@ -1379,7 +1374,7 @@ static void screenSettings(const Input &in) {
       case S_BRIGHT: st.brightness = (st.brightness + 1) % 4; break;
       case S_CRT: on = st.scanlines = !st.scanlines; break;
       case S_KNOB: st.knobReverse = !st.knobReverse; break;
-      case S_CONTROLS: controlsBack = SETTINGS; go(CONTROLS); return;
+      case S_CONTROLS: startTour(); return;
       case S_HINTS: st.hints = (st.hints + 1) % 3; break;
       case S_RESET:
         if (resetArmedAt && nowMs() - resetArmedAt < 3000) {
@@ -1401,7 +1396,7 @@ static void screenSettings(const Input &in) {
   levels(SWIRL_LV[swirlFrame()], STEPS_TITLE, 29);
   drawRing(items, S_N, sSel, RAMP_B);
   static const char *names[S_N] = {"MUSIC", "VOLUME", "SPEAKER", "BRIGHTNESS", "CRT LINES", "BACK",
-                                  "KNOB DIR", "CONTROLS", "RESET", "HINTS"};
+                                  "KNOB DIR", "TOUR", "RESET", "HINTS"};
   char sub[16] = "";
   switch (sSel) {
     case S_MUSIC: snprintf(sub, sizeof sub, "%s", st.music ? "ON" : "OFF"); break;
@@ -1798,6 +1793,47 @@ static void dumpFramebuffer() {
   Serial.setTxTimeoutMs(0);
 }
 
+// game keeps the real table and undo history aside; the UI only needs where you were. The tour
+// starts from Settings, first boot or the harness, so effects are landed or dropped, never resumed.
+static struct {
+  Screen screen;
+  int sel, lastAmount, attacker;
+  int8_t sources[game::MAXP];
+} tourBack;
+static tour::View tourView() {
+  return {screen, sel, burnAmount, cmdAmount, cmdSrc, burn, shotStage != SH_NONE};
+}
+static void clearTourFx() {
+  resyncAfterUndo();  // drops in-flight effects and recomputes who is out
+  ouchQueued = savedQueued = false;
+  burn = false; burnAmount = 0;
+  toastAt = popAt = 0;
+  swirlBoost = 0;
+  shake(0, 0); gfx::kick(0, 0, 0);
+}
+static void startTour() {
+  if (tour::active()) return;
+  finishShot();  // a commander hit in flight lands on the real table first
+  tourBack = {screen, sel, lastCmdAmount, lastAttacker, {}};
+  memcpy(tourBack.sources, lastCmdSrc, sizeof lastCmdSrc);
+  tour::start();
+  clearTourFx();
+  sel = 1; focus = -1; cmdAmount = lastCmdAmount = 1; cmdSrc = 2;
+  lastAttacker = -1; memset(lastCmdSrc, -1, sizeof lastCmdSrc);
+  for (int p = 0; p < game::MAXP; ++p) shown[p] = t.life[p];
+  go(OVERVIEW);
+}
+static void restoreTour() {
+  clearTourFx();
+  // No go(): it would commit the real undo batch that was just restored.
+  screen = tourBack.screen; sel = tourBack.sel; focus = -1; pickMode = false;
+  lastCmdAmount = tourBack.lastAmount; lastAttacker = tourBack.attacker;
+  memcpy(lastCmdSrc, tourBack.sources, sizeof lastCmdSrc);
+  for (int p = 0; p < game::MAXP; ++p) shown[p] = t.life[p];
+  toastSeen = game::batchCount();
+  screenAt = lastInputAt = nowMs();
+}
+
 void setup() {
   auto cfg = M5.config();
   cfg.internal_spk = false;  // M5Unified's spk_task overflows its stack and boot-loops the Dial
@@ -1824,7 +1860,11 @@ void setup() {
   applySettings();
   frameWallAt = millis();
   gfx::setTime(frameWallAt);
-  go(game::settings.seenControls ? TITLE : CONTROLS);
+  go(game::settings.seenControls || (game::settings.tipsSeen & tour::TIP_TOUR) ? TITLE : CONTROLS);
+  if (!(game::settings.tipsSeen & tour::TIP_TOUR) && game::settings.hints != game::HINTS_OFF) {
+    go(TITLE);
+    startTour();
+  }
   Serial.println("lifedial: ready");
 }
 
@@ -1858,10 +1898,11 @@ static bool dimmed = false;  // see autoDim
 
 static void reportSerial(const Input &in) {
   if (in.dump) dumpFramebuffer();
-  if (in.state)
-    Serial.printf("state screen=%s players=%d sel=%d cursor=%d focus=%s cmdr_amount=%d cmdr_source=%d "
+  if (!in.state) return;
+  Serial.setTxTimeoutMs(200);  // the line outgrows the USB TX buffer; only the harness asks for it
+  Serial.printf("state screen=%s players=%d sel=%d cursor=%d focus=%s cmdr_amount=%d cmdr_source=%d "
                   "turn=%d round=%d life=%d,%d,%d,%d,%d,%d,%d,%d poison=%d monarch=%d alive=%d fps=%.1f "
-                  "hints=%d tipsSeen=%d tipDismissed=%d pick=%d pick_cursor=%d mult=%d callout=%d summary=%d shot=%d dying=%d dice_total=%d die_sides=%d die_count=%d burn=%d burn_amount=%d toast=%d dim=%d\n",
+                  "hints=%d tipsSeen=%d tipDismissed=%d pick=%d pick_cursor=%d mult=%d callout=%d summary=%d shot=%d dying=%d dice_total=%d die_sides=%d die_count=%d burn=%d burn_amount=%d toast=%d dim=%d tour=%d tour_typing=%d tour_demo=%d tour_leave=%d tour_phase=%d tour_done=%d\n",
                   SCREEN_NAMES[screen], t.players, sel, sel,
                   focus < 0 ? "life" : focus == game::POISON ? "poison" : focus == game::ENERGY ? "energy" :
                   focus == game::EXPERIENCE ? "experience" : "rad", cmdAmount, cmdSrc,
@@ -1870,7 +1911,9 @@ static void reportSerial(const Input &in) {
                   game::settings.hints, game::settings.tipsSeen, tipDismissed, pickMode, pickCursor, game::settings.multStep,
                   calloutCount && calloutStarted && (screen == OVERVIEW || screen == PLAYER || screen == DICE) ? callouts[0] : -1, screen == SUMMARY ? summaryIndex : -1,
                   (int)shotStage, deathActive ? elimSeat : -1, diceShownTotal, DIE_SIDES[dieIdx], dieCount,
-                  burn, burnAmount, toastAt && nowMs() - toastAt < TOAST_MS ? 1 : 0, dimmed);
+                  burn, burnAmount, toastAt && nowMs() - toastAt < TOAST_MS ? 1 : 0, dimmed,
+                  tour::step(), tour::typing(), tour::demo(), tour::leaving(), tour::phase(), tour::celebrating());
+  Serial.setTxTimeoutMs(0);
 }
 static void countFrame(uint32_t wall) {
   if (++fpsFrames == 60) {
@@ -1884,12 +1927,12 @@ static void countFrame(uint32_t wall) {
 static const uint32_t DIM_MS = 5 * 60 * 1000;
 static uint32_t wokeAt = 0;
 static void autoDim(Input &in, uint32_t wall) {
-  if (action(in)) {
+  if (action(in) || in.tour) {
     wokeAt = wall;
     if (dimmed) {
       dimmed = false;
       M5Dial.Display.setBrightness(BRIGHTNESS[game::settings.brightness & 3]);
-      in = Input{.dump = in.dump, .state = in.state};
+      in = Input{.dump = in.dump, .state = in.state, .tour = in.tour};
     }
   } else if (!dimmed && wall - wokeAt > DIM_MS) {
     dimmed = true;
@@ -1903,6 +1946,11 @@ void loop() {
   autoDim(in, wall);
   frameWallAt = wall;
   audio::update();
+  if (in.tour) startTour();
+  if (tour::active()) {
+    tour::filter(in, tourView());
+    if (!tour::active()) restoreTour();
+  }
   if (shotStage == SH_STOP) {
     if (!action(in) && (int32_t)(wall - stopUntil) < 0) {
       gfx::freezeView(true);
@@ -1941,11 +1989,20 @@ void loop() {
     before = screen;
     drawScreen(Input{});
   }
+  if (tour::active()) {
+    Screen next = tour::update(tourView());
+    if (next != screen) {
+      if (next == PLAYER) focus = -1;
+      go(next);
+      drawScreen(Input{});
+    }
+  }
   ui::ripple(nowMs());
   drawCallouts();
   if (screen == OVERVIEW && !deathActive) drawTip(TIP_OVERVIEW);
   else if (screen == PLAYER) drawTip(TIP_PLAYER);
   else if (screen == CMDR_SOURCE) drawTip(TIP_SOURCE);
+  if (tour::active()) tour::draw();
   present();
   if (shotStage == SH_MUZZLE) { shotStage = SH_FLIGHT; shotAt = nowMs(); }
   else if (shotStage == SH_WHITE) { shotStage = SH_RETURN; shotAt = nowMs(); }

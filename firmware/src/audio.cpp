@@ -44,6 +44,7 @@ struct Step {
 };
 
 const Step SELECT[] = {{76, 65}, {0, 18}, {81, 95}};
+const Step NOPE[] = {{72, 35}};
 const Step BACK[] = {{81, 65}, {76, 95}};
 const Step MOVE[] = {{79, 40}};
 const Step PASS_TURN[] = {{74, 55}, {77, 55}, {81, 80}, {86, 55}};
@@ -92,9 +93,9 @@ const Effect EFFECTS[] = {
   definition(COIN_TICK, MUSIC_BOX), definition(COIN_LAND, MUSIC_BOX),
   definition(CROWN, CELESTA), definition(BIG_HIT, TIMPANI),
   definition(UNDO, SYNTH_DRUM), definition(TOGGLE_ON, VIBRAPHONE),
-  definition(TOGGLE_OFF, VIBRAPHONE)
+  definition(TOGGLE_OFF, VIBRAPHONE), definition(NOPE, CELESTA)
 };
-static_assert(sizeof(EFFECTS) / sizeof(EFFECTS[0]) == SFX_TOGGLE_OFF + 1,
+static_assert(sizeof(EFFECTS) / sizeof(EFFECTS[0]) == SFX_NOPE + 1,
               "Every Sfx needs a definition");
 
 struct Bar {
@@ -138,13 +139,14 @@ struct Tone {
   uint32_t increment;
   uint32_t samples;
   uint8_t gain;
+  bool chatter = false;
 };
 
 struct Voice {
   uint32_t phase, increment, samples;
   int32_t envelope;
   uint8_t stage, gain;  // 0 idle, 1 attack, 2 decay/sustain, 3 release
-  bool pending;
+  bool pending, chatter;
   Tone next;
 };
 
@@ -186,6 +188,10 @@ uint32_t randomState = 0x6d2b79f5;
 uint8_t bar = 0, lastHat = 255;
 uint32_t barStartUs = 0, musicStepUs = 0;
 bool haveMusicStep = false;
+uint32_t chatterAt = 0;
+uint8_t chatterNote = 0;
+int8_t chatterBend = 0;
+char chatterEnding = 0;
 
 bool isBuzzer(Output o) { return o == OUT_BUZZER || o == OUT_SOFT; }
 
@@ -202,6 +208,7 @@ bool IRAM_ATTR sampleTick(gptimer_handle_t, const gptimer_alarm_event_data_t *, 
       v.increment = v.next.increment;
       v.samples = v.next.samples;
       v.gain = v.next.gain;
+      v.chatter = v.next.chatter;
       v.envelope = 0;
       v.stage = 1;
       v.pending = false;
@@ -225,7 +232,8 @@ bool IRAM_ATTR sampleTick(gptimer_handle_t, const gptimer_alarm_event_data_t *, 
       }
     }
     v.phase += v.increment;
-    int32_t sample = (sineTable[v.phase >> 24] * v.envelope) >> 14;
+    int32_t wave = v.chatter ? (v.phase & 0x80000000u ? 100 : -100) : sineTable[v.phase >> 24];
+    int32_t sample = (wave * v.envelope) >> 14;
     mixed += (sample * v.gain) >> 7;
   }
   // Slew master changes, including mute, instead of stepping sample amplitude.
@@ -239,11 +247,13 @@ bool IRAM_ATTR sampleTick(gptimer_handle_t, const gptimer_alarm_event_data_t *, 
     int32_t best = 0;
     for (int i = 2; i >= 0; --i) {
       int32_t e = voices[i].stage ? voices[i].envelope : 0;
+      if (voices[i].chatter && (voices[2].stage || voices[2].pending)) e = 0;
       if (e > best) { best = e; pick = i; }
     }
     bool high = false;
     if (pick >= 0) {
       uint32_t width = (static_cast<uint32_t>(best >> 7) * master) / 768;  // 0..128 of 256
+      if (voices[pick].chatter) width = width * voices[pick].gain / 36;
       high = (voices[pick].phase >> 24) < width;
     }
     portEXIT_CRITICAL_ISR(&voiceMux);
@@ -552,7 +562,7 @@ void advanceMusic(uint32_t now) {
     }
   }
   bool leadBeat = mood == 2 ? ((bar & 1) && slot == 11) : odd;
-  if (leadBeat && phrase.lead[slot / 2]) {
+  if (leadBeat && phrase.lead[slot / 2] && !chatterNote) {
     uint8_t note = phrase.lead[slot / 2] + transpose;
     if (isBuzzer(selectedOutput)) buzzerNote(0, note, gateMs, 16);
     else midiNote(LEAD_CH, note, 65, gateMs > 35 ? gateMs - 12 : gateMs, now);
@@ -629,9 +639,60 @@ void begin(int pin) {
   else if (synthReady) configureSynth();
 }
 
+void stopChatter() {
+  if (!chatterNote) return;
+  if (isBuzzer(selectedOutput)) releaseVoice(0);
+  else if (initialized && synthReady) {
+    midiMessage(0x80 | LEAD_CH, chatterNote, 0);
+    for (auto &off : noteOffs)
+      if (off.channel == LEAD_CH && off.note == chatterNote) off.active = false;
+    midiMessage(0xe0 | LEAD_CH, 0, 64);
+    midiMessage(0xc0 | LEAD_CH, ELECTRIC_PIANO);
+  }
+  chatterNote = 0;
+}
+
+void chatter(char c, char lineEnd) {
+  if (c < 'A' || c > 'Z') {
+    if (c >= 'a' && c <= 'z') c -= 'a' - 'A';
+    else return;
+  }
+  if (!initialized || !effectsOn || !level) return;
+  stopChatter();
+  chatterNote = 81 + PENTATONIC[(c - 'A') % 5];
+  chatterAt = micros();
+  chatterBend = 0;
+  chatterEnding = lineEnd;
+  uint8_t quiet = level > 1 ? level - 1 : 1;
+  uint8_t gain = 36 * quiet / level;
+  if (isBuzzer(selectedOutput)) {
+    Tone next = {increments[chatterNote], 14 * (SAMPLE_RATE / 1000), gain, true};
+    portENTER_CRITICAL(&voiceMux);
+    voices[0].next = next;
+    voices[0].pending = true;
+    if (voices[0].stage) voices[0].stage = 3;
+    portEXIT_CRITICAL(&voiceMux);
+  } else {
+    midiMessage(0xc0 | LEAD_CH, 80);  // Square lead, on the music voice.
+    midiNote(LEAD_CH, chatterNote, 60 * MIDI_VOLUME[quiet] / MIDI_VOLUME[level], 30, chatterAt);
+  }
+}
+
 void update() {
   if (!initialized) return;
   uint32_t now = micros();
+  if (chatterNote) {
+    uint32_t age = now - chatterAt;
+    if (age >= 30000) stopChatter();
+    else if (age >= 15000 && chatterEnding && !chatterBend) {
+      chatterBend = chatterEnding == '?' ? 2 : -2;
+      if (isBuzzer(selectedOutput)) {
+        portENTER_CRITICAL(&voiceMux);
+        voices[0].increment = increments[chatterNote + chatterBend];
+        portEXIT_CRITICAL(&voiceMux);
+      } else midiMessage(0xe0 | LEAD_CH, 0, chatterBend > 0 ? 96 : 32);
+    }
+  }
   pumpMidi();  // Also drains all-notes-off after switching to the buzzer.
   advanceNoteOffs(now);
   if (selectedOutput == OUT_SYNTH && synthReady) {
@@ -678,6 +739,7 @@ void sfx(Sfx s, int streak) {
 
 void setOutput(Output o) {
   if ((o != OUT_BUZZER && o != OUT_SYNTH && o != OUT_SOFT) || o == selectedOutput) return;
+  stopChatter();
   if (initialized) {
     stopBuzzer();
     if (selectedOutput == OUT_SYNTH && synthReady) allNotesOff();
@@ -697,6 +759,7 @@ Output output() { return selectedOutput; }
 void setSfxEnabled(bool on) {
   effectsOn = on;
   if (!on) {
+    stopChatter();
     effect = nullptr;
     releaseVoice(2);
     if (initialized && selectedOutput == OUT_SYNTH && synthReady) stopMidiChannel(SFX_CH);
@@ -711,6 +774,7 @@ void setMusicEnabled(bool on) {
   haveMusicStep = false;
   lastHat = 255;
   if (!on) {
+    stopChatter();
     releaseVoice(0);
     releaseVoice(1);
     if (initialized && selectedOutput == OUT_SYNTH && synthReady) {
@@ -730,6 +794,7 @@ void setVolume(uint8_t value) {
   portEXIT_CRITICAL(&voiceMux);
   volumeDirty = true;
   if (!level) {
+    stopChatter();
     effect = nullptr;
     releaseVoice(0);
     releaseVoice(1);

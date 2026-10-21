@@ -26,9 +26,12 @@ enum Sfx : uint8_t {
   SFX_UNDO,
   SFX_TOGGLE_ON,
   SFX_TOGGLE_OFF,
+  SFX_NOPE,
 };
 void begin(int pin);
 void update();
+void chatter(char c, char lineEnd = 0);  // final voiced letter: lineEnd is ? or !
+void stopChatter();
 void setOutput(Output o);  // default OUT_BUZZER; resources reserved by begin()
 Output output();
 void sfx(Sfx s, int streak = 0);

@@ -65,6 +65,10 @@ const Table *peekUndo();  // snapshot that the next undo will restore
 void markDirty();         // persist setup changes without adding undo history
 void clearHistory();
 
+void beginPractice();
+void endPractice();
+bool practicing();
+
 void load();
 void saveSettings();
 void update();  // commits settled batches and periodically saves elapsed time
