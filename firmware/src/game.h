@@ -22,6 +22,11 @@ struct Table {
   int8_t turn, starter;
   uint16_t round;
   bool started;             // false until the setup flow finishes
+  uint32_t biggestHit;
+  int8_t biggestVictim;
+  uint32_t dealt[MAXP], healed[MAXP];
+  uint32_t elapsedSeconds;
+  bool finished;
 };
 
 struct Settings {
@@ -61,6 +66,7 @@ void clearHistory();
 
 void load();
 void saveSettings();
-void update();  // persists the table once a batch settles
+void update();  // commits settled batches and periodically saves elapsed time
+void finish();  // stop the run clock after accounting for the final seconds
 
 }  // namespace game

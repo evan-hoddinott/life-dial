@@ -8,7 +8,10 @@
 namespace ui {
 using namespace gfx;
 static const int RING = 43, MENU_RING = 42;
+static Point maps[9][8];
 static Point seats[9][8], menus[11][10], hand[2][7];
+static float radialX[9][8], radialY[9][8];
+static int arcStart[9][8];
 static uint32_t touchAt = 0;
 static Point finger = {-99, -99};
 
@@ -18,16 +21,100 @@ static Point polar(float angle, int radius) {
 
 void init() {
   for (int n = 2; n <= 8; ++n)
-    for (int i = 0; i < n; ++i) seats[n][i] = polar(-M_PI / 2 + (i + 0.5f) * 2 * M_PI / n, RING);
+    for (int i = 0; i < n; ++i) {
+      float a = -M_PI / 2 + (i + 0.5f) * 2 * M_PI / n;
+      seats[n][i] = polar(a, RING);
+      // CMDR MAP reserves both caps; adjacent chips stay at least 30 degrees apart.
+      int right = (n + 1) / 2, left = n / 2;
+      float mapped = i < right ? -60 + (i + .5f) * 120 / right
+                               : 120 + (i - right + .5f) * 120 / left;
+      maps[n][i] = polar(mapped * M_PI / 180, MENU_RING);
+      radialX[n][i] = cosf(a);
+      radialY[n][i] = sinf(a);
+      arcStart[n][i] = ((int)lroundf(-180 + (i + 0.5f) * 720 / n) + 720) % 720;
+    }
   for (int n = 2; n <= 10; ++n)
     for (int i = 0; i < n; ++i) {
       float a = -M_PI / 2 + i * 2 * M_PI / n;
+      // Nine table items: four right-hand slots, BACK, then four left-hand slots.
+      if (n == 9) a = (i <= 4 ? -90 + i * 45 : 90 + (i - 4) * 36) * M_PI / 180;
       menus[n][i] = polar(a, MENU_RING);
     }
   for (int f = 0; f < 2; ++f)
     for (int i = 0; i < 7; ++i) hand[f][i] = polar((90 + (i - 3) * 30) * M_PI / 180, MENU_RING - f * 2);
 }
 Point seatPos(int i, int n) { return seats[n][i]; }
+Point mapSeatPos(int seat, int count) { return maps[count][seat]; }
+Point offsetSeat(int seat, int count, float distance) {
+  Point p = seatPos(seat, count);
+  return {p.x + (int)lroundf(radialX[count][seat] * distance),
+          p.y + (int)lroundf(radialY[count][seat] * distance)};
+}
+Point arcPoint(int source, int victim, int count, float progress) {
+  int start = arcStart[count][source], delta = arcStart[count][victim] - start;
+  if (delta > 360) delta -= 720;
+  if (delta <= -360) delta += 720;
+  int i = start + (int)lroundf(delta * constrain(progress, 0.0f, 1.0f));  // half-degrees
+  return polar(i * M_PI / 360, 34);
+}
+void line(Point a, Point b, uint8_t color, int width) {
+  int dx = abs(b.x - a.x), sx = a.x < b.x ? 1 : -1;
+  int dy = -abs(b.y - a.y), sy = a.y < b.y ? 1 : -1, err = dx + dy;
+  for (;;) {
+    px(a.x, a.y, color);
+    if (width == 2) {
+      if (dx >= -dy) px(a.x, a.y + 1, color);
+      else px(a.x + 1, a.y, color);
+    }
+    if (a.x == b.x && a.y == b.y) break;
+    int e = 2 * err;
+    if (e >= dy) { err += dy; a.x += sx; }
+    if (e <= dx) { err += dx; a.y += sy; }
+  }
+}
+static int cross(Point a, Point b, Point p) { return (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x); }
+void arrowhead(Point tip, Point from, uint8_t color) {
+  float dx = tip.x - from.x, dy = tip.y - from.y, length = sqrtf(dx * dx + dy * dy);
+  if (length < 0.1f) return;
+  dx /= length;
+  dy /= length;
+  Point a = {(int)lroundf(tip.x - 5 * dx - 3 * dy), (int)lroundf(tip.y - 5 * dy + 3 * dx)};
+  Point b = {(int)lroundf(tip.x - 5 * dx + 3 * dy), (int)lroundf(tip.y - 5 * dy - 3 * dx)};
+  for (int y = min(tip.y, min(a.y, b.y)); y <= max(tip.y, max(a.y, b.y)); ++y)
+    for (int x = min(tip.x, min(a.x, b.x)); x <= max(tip.x, max(a.x, b.x)); ++x) {
+      Point p = {x, y};
+      int s = cross(tip, a, p), t = cross(a, b, p), u = cross(b, tip, p);
+      if ((s >= 0 && t >= 0 && u >= 0) || (s <= 0 && t <= 0 && u <= 0)) px(x, y, color);
+    }
+}
+void commanderArc(int source, int victim, int count, uint32_t phase) {
+  float shift = (phase % 500) / 500.0f;
+  for (int i = 0; i < 14; ++i) {
+    Point p = arcPoint(source, victim, count, (i + shift) / 14);
+    px(p.x, p.y, 12); px(p.x + 1, p.y, 12);
+    px(p.x, p.y + 1, 12); px(p.x + 1, p.y + 1, 12);
+  }
+  arrowhead(arcPoint(source, victim, count, 1), arcPoint(source, victim, count, .94f), 12);
+}
+void cracks(Point p, int radius, int severity) {
+  if (severity < 0) return;
+  for (int y = 0; y < CRACKS_H; ++y)
+    for (int x = 0; x < CRACKS_W; ++x) {
+      int dx = x - 10, dy = y - 10;
+      uint8_t c = CRACKS[severity][y * CRACKS_W + x];
+      if (c && dx * dx + dy * dy <= radius * radius + radius) px(p.x + dx, p.y + dy, c);
+    }
+}
+void sticker(int id, int y0, bool white, int fade) {
+  for (int y = 0; y < CALLOUTS_H; ++y)
+    for (int x = 0; x < CALLOUTS_W; ++x) {
+      uint8_t c = CALLOUTS[id][y * CALLOUTS_W + x];
+      if (!c) continue;
+      if (fade && (((x + y + gfx::now() / 25) & 1) || (x * 3 + y * 5) % 16 < fade * 16 / 150)) continue;
+      px(24 + x, y0 + y, white ? (uint8_t)CREAM : c);
+    }
+}
+
 Point menuPos(int i, int n) { return menus[n][i]; }
 Point handPos(int i, bool focused) { return hand[focused][i]; }
 
@@ -43,8 +130,9 @@ static int hit(const Point *points, int n, int x, int y, int radius) {
   }
   return best;
 }
+int mapSeatHit(int x, int y, int n) { return hit(maps[n], n, x, y, (n >= 7 ? 8 : 9) + 2); }
 int seatHit(int x, int y, int n) { return hit(seats[n], n, x, y, (n >= 7 ? 8 : 9) + 2); }
-int menuHit(int x, int y, int n) { return hit(menus[n], n, x, y, (n >= 10 ? 8 : 9) + 2); }
+int menuHit(int x, int y, int n) { return hit(menus[n], n, x, y, (n >= 9 ? 8 : 9) + 2); }
 int handHit(int x, int y, int focus) {
   Point points[7];
   for (int i = 0; i < 7; ++i) points[i] = handPos(i, focus == i);
@@ -65,7 +153,7 @@ static void shadowDisc(Point p, int r) {
     }
 }
 void chip(Point p, int r, const uint8_t *ramp, bool gold, bool flat) {
-  bool pressed = touchAt && millis() - touchAt < 130 && near(p, finger.x, finger.y, r + 2);
+  bool pressed = touchAt && gfx::now() - touchAt < 130 && near(p, finger.x, finger.y, r + 2);
   if (!flat && !pressed) shadowDisc({p.x, p.y + 2}, r + 1);
   if (gold) fillCircle(p.x, p.y, r + 2, 27);
   fillCircle(p.x, p.y, r + 1, OUTLINE);
@@ -78,7 +166,7 @@ void chipIcon(Point p, int r, int id, bool gold, const uint8_t *remap,
   static const uint8_t neutral[5] = {DARK, MID, GRAY, LIGHT, PALE};
   static const uint8_t lit[5] = {DARK, GRAY, LIGHT, PALE, CREAM};
   chip(p, r, ramp ? ramp : bright ? lit : neutral, gold, flat);
-  uint32_t now = millis();
+  uint32_t now = gfx::now();
   bool bounce = (gold && movedAt && now - movedAt < 240) ||
                 (!flat && (int32_t)(now - idleAt) > 3000 && (now / 300) % 12 == (unsigned)phase);
   // Only the glyph bounces, inside its chip's fixed footprint.
@@ -113,7 +201,7 @@ void multChip(Point p, int step, bool gold, bool bright, uint32_t movedAt) {
     w += right - left + 2;
   }
   --w;
-  int bounce = gold && movedAt && millis() - movedAt < 240 ? -1 : 0;
+  int bounce = gold && movedAt && gfx::now() - movedAt < 240 ? -1 : 0;
   int x0 = p.x - w / 2, y0 = p.y - 4 + bounce;
   for (int y = 0; y < FONT_H; ++y)
     for (int x = 0; x < w; ++x)
@@ -131,7 +219,7 @@ static void rect(int x, int y, int w, int h, uint8_t c) {
 }
 void pill(const char *label, int cy, uint8_t fill, uint8_t shade, int width, bool flat) {
   int w = width ? width : textWidth(label) + 6, x = 60 - w / 2, y = cy - 6;
-  bool pressed = touchAt && millis() - touchAt < 130 && pillHit(finger.x, finger.y, cy, label, w);
+  bool pressed = touchAt && gfx::now() - touchAt < 130 && pillHit(finger.x, finger.y, cy, label, w);
   if (!flat && !pressed) rect(x, y + 2, w, 13, SHADOW);
   rect(x - 1, y - 1, w + 2, 15, OUTLINE);
   rect(x, y, w, 13, fill);
@@ -197,5 +285,43 @@ void arrowLine(const char *before, const char *after, int y,
     for (int i = 0; i < 5; ++i)
       if ((j == 2 && i < 4) || (i >= 2 && i <= 4 - abs(j - 2))) px(x + i, y + 2 + j, CREAM);
   text(after, x + 8, y, 1, afterRemap);
+}
+void summaryCard(int card, int seat, uint32_t value, uint32_t since) {
+  const uint8_t *ramps[] = {RAMP_R, SEAT_RAMP[5], RAMP_G, RAMP_W};
+  static const char *labels[] = {"BIG HIT", "DEALT", "HEALED", "TIME"};
+  uint8_t remap[64];
+  for (int i = 0; i < 64; ++i) remap[i] = i;
+  remap[11] = ramps[card][2];
+  remap[10] = ramps[card][1];
+  if (since < 240) {
+    // Flip: squash the card horizontally by |cos|; the back (dark) shows for the first half.
+    int width = max(1, (int)lroundf(SUMMARY_CARD_W * fabsf(cosf(M_PI * since / 240.0f))));
+    int x0 = 60 - width / 2;
+    for (int y = 0; y < SUMMARY_CARD_H; ++y)
+      for (int x = 0; x < width; ++x) {
+        uint8_t c = SUMMARY_CARD[0][y * SUMMARY_CARD_W + x * SUMMARY_CARD_W / width];
+        if (c) px(x0 + x, 15 + y, since < 120 && c != OUTLINE && c != SHADOW ? (uint8_t)DARK : remap[c]);
+      }
+    return;  // the face (label, player, value) appears once the card lands
+  }
+  blit(SUMMARY_CARD[0], SUMMARY_CARD_W, SUMMARY_CARD_H, 29, 15, 1, remap);
+  textC(labels[card], 60, 18);
+  if (card < 3) {
+    char who[16];
+    if (seat >= 0) snprintf(who, sizeof who, "P%d", seat + 1);
+    else snprintf(who, sizeof who, "--");
+    textC(who, 60, 35, 1, seat >= 0 ? seatRemap(seat) : REMAP_GRAY);
+    number((int)min(value, uint32_t(2147483647)), 55, nullptr, 52);
+  } else {
+    char time[16];
+    snprintf(time, sizeof time, "%02lu:%02lu", (unsigned long)(value / 60), (unsigned long)(value % 60));
+    // Scale-2 height, with a compact advance so MM:SS stays inside the card.
+    int len = strlen(time), advance = min(12, 40 / max(1, len - 1));
+    int x = 60 - ((len - 1) * advance + FONT_W * 2) / 2;
+    for (int i = 0; i < len; ++i) {
+      char c[2] = {time[i], 0};
+      text(c, x + i * advance, 55, 2);
+    }
+  }
 }
 }  // namespace ui

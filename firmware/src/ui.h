@@ -6,6 +6,16 @@ namespace ui {
 struct Point { int x, y; };
 void init();
 Point seatPos(int seat, int count);
+Point mapSeatPos(int seat, int count);
+int mapSeatHit(int x, int y, int count);
+Point offsetSeat(int seat, int count, float distance);
+Point arcPoint(int source, int victim, int count, float progress);
+void line(Point a, Point b, uint8_t color, int width = 1);
+void arrowhead(Point tip, Point from, uint8_t color);
+void commanderArc(int source, int victim, int count, uint32_t phase);
+void cracks(Point p, int radius, int severity);
+void sticker(int id, int y, bool white, int fade);
+void summaryCard(int card, int seat, uint32_t value, uint32_t since);
 Point menuPos(int item, int count);
 Point handPos(int item, bool focused = false);
 int seatHit(int x, int y, int count);

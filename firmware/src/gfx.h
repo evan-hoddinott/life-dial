@@ -12,12 +12,14 @@ enum : uint8_t { SHADOW = 1, OUTLINE = 2, DARK = 3, MID = 4, GRAY = 5, LIGHT = 6
 enum DigitSize { BIG, MD };
 
 void init();
+uint32_t now();
+void setTime(uint32_t ms);  // shared animation clock, paused during hit-stop
 void px(int x, int y, uint8_t c);
 void blit(const uint8_t *src, int w, int h, int x, int y, int scale = 1, const uint8_t *remap = nullptr);
 void fillCircle(int cx, int cy, int r, uint8_t c);
 void circle(int cx, int cy, int r, uint8_t c);  // 1px outline
 // 4bpp level map -> palette via 6 steps; accent >= 0 also draws the bezel.
-void levels(const uint8_t *lv, const uint8_t *steps, int accent);
+void levels(const uint8_t *lv, const uint8_t *steps, int accent, bool heartbeat = false);
 void icon(int id, int x, int y, int scale = 1, const uint8_t *remap = nullptr);
 int textWidth(const char *s, int scale = 1);
 void text(const char *s, int x, int y, int scale = 1, const uint8_t *remap = nullptr);
@@ -34,6 +36,8 @@ void seatSteps(int seat, uint8_t out[6]);
 
 // Juice: shake the whole screen (amp in device px), decays over ms.
 void shake(float amp, uint32_t ms);
+void kick(float dx, float dy, uint32_t ms);
+void freezeView(bool freeze);  // retain the same shake/kick offset while re-presenting
 void setScanlines(bool on);
 bool scanlines();
 void present();

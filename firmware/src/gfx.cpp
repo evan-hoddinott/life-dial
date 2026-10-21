@@ -13,6 +13,14 @@ static uint8_t seatRemaps[8][64];
 static const int NCOLORS = sizeof PALETTE_BE / sizeof PALETTE_BE[0];
 static uint16_t palDim[NCOLORS];  // scanline rows, ~80% brightness
 static bool scan = true;
+static uint32_t clockMs = 0;
+uint32_t now() { return clockMs; }
+void setTime(uint32_t ms) { clockMs = ms; }
+static float kickX = 0, kickY = 0;
+static uint32_t kickAt = 0, kickMs = 0;
+static bool frozenView = false;
+static int lastX = 0, lastY = 0;
+static uint8_t outerRing[(N * N + 7) / 8];
 static float shakeAmp = 0;
 static uint32_t shakeAt = 0, shakeMs = 0;
 static uint16_t lineBuf[2][240 * 16];
@@ -25,6 +33,12 @@ static void makeRemap(uint8_t *m, const uint8_t *ramp) {
 }
 
 void init() {
+  setTime(millis());
+  for (int y = 0; y < N; ++y)
+    for (int x = 0; x < N; ++x) {
+      int dx = 2 * x + 1 - N, dy = 2 * y + 1 - N, i = y * N + x;
+      if (dx * dx + dy * dy > 80 * 80) outerRing[i >> 3] |= 1 << (i & 7);
+    }
   makeRemap(REMAP_RED, RAMP_R);
   makeRemap(REMAP_GREEN, RAMP_G);
   makeRemap(REMAP_GOLD, RAMP_W);
@@ -80,10 +94,12 @@ void circle(int cx, int cy, int r, uint8_t c) {
     }
 }
 
-void levels(const uint8_t *lv, const uint8_t *steps, int accent) {
+void levels(const uint8_t *lv, const uint8_t *steps, int accent, bool heartbeat) {
   for (int i = 0; i < N * N; ++i) {
     uint8_t l = (i & 1) ? (lv[i >> 1] >> 4) : (lv[i >> 1] & 15);
     uint8_t c = (l == 15) ? 0 : steps[l];
+    static const uint8_t redSteps[6] = {OUTLINE, DARK, 10, 11, 12, 13};
+    if (heartbeat && l != 15 && !RIM[i] && (outerRing[i >> 3] & (1 << (i & 7)))) c = redSteps[l];
     if (accent >= 0) {
       if (RIM[i] == 1) c = SHADOW;
       else if (RIM[i] == 2) c = accent;
@@ -133,7 +149,7 @@ void number(int v, int cx, int y, DigitSize size, const uint8_t *remap) {
 
 void shake(float amp, uint32_t ms) {
   // Never weaken a shake that is still running.
-  uint32_t now = millis();
+  uint32_t now = gfx::now();
   float cur = (now - shakeAt < shakeMs) ? shakeAmp * (1.0f - (now - shakeAt) / (float)shakeMs) : 0;
   if (amp < cur) return;
   shakeAmp = amp;
@@ -141,18 +157,34 @@ void shake(float amp, uint32_t ms) {
   shakeAt = now;
 }
 
+void kick(float dx, float dy, uint32_t ms) {
+  kickX = dx;
+  kickY = dy;
+  kickMs = ms;
+  kickAt = now();
+}
+void freezeView(bool freeze) { frozenView = freeze; }
+
 void setScanlines(bool on) { scan = on; }
 bool scanlines() { return scan; }
 
 void present() {
   auto &d = M5Dial.Display;
   int sx = 0, sy = 0;
-  uint32_t t = millis() - shakeAt;
+  uint32_t t = now() - shakeAt;
   if (t < shakeMs) {
     float a = shakeAmp * (1.0f - t / (float)shakeMs);
     sx = (int)lroundf(a * sinf(t * 0.113f));
     sy = (int)lroundf(a * cosf(t * 0.087f));
   }
+  uint32_t kt = now() - kickAt;
+  if (kt < kickMs) {
+    float decay = 1.0f - kt / (float)kickMs;
+    sx += (int)lroundf(kickX * decay);
+    sy += (int)lroundf(kickY * decay);
+  }
+  if (frozenView) { sx = lastX; sy = lastY; }
+  else { lastX = sx; lastY = sy; }
   d.startWrite();
   for (int band = 0; band < 240 / 16; ++band) {
     uint16_t *b = lineBuf[band & 1];
