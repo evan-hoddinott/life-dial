@@ -1,0 +1,108 @@
+{ "frames": [
+   {
+    "filename": "mascot 0.aseprite",
+    "frame": { "x": 0, "y": 0, "w": 28, "h": 28 },
+    "rotated": false,
+    "trimmed": false,
+    "spriteSourceSize": { "x": 0, "y": 0, "w": 28, "h": 28 },
+    "sourceSize": { "w": 28, "h": 28 },
+    "duration": 400
+   },
+   {
+    "filename": "mascot 1.aseprite",
+    "frame": { "x": 28, "y": 0, "w": 28, "h": 28 },
+    "rotated": false,
+    "trimmed": false,
+    "spriteSourceSize": { "x": 0, "y": 0, "w": 28, "h": 28 },
+    "sourceSize": { "w": 28, "h": 28 },
+    "duration": 400
+   },
+   {
+    "filename": "mascot 2.aseprite",
+    "frame": { "x": 56, "y": 0, "w": 28, "h": 28 },
+    "rotated": false,
+    "trimmed": false,
+    "spriteSourceSize": { "x": 0, "y": 0, "w": 28, "h": 28 },
+    "sourceSize": { "w": 28, "h": 28 },
+    "duration": 120
+   },
+   {
+    "filename": "mascot 3.aseprite",
+    "frame": { "x": 84, "y": 0, "w": 28, "h": 28 },
+    "rotated": false,
+    "trimmed": false,
+    "spriteSourceSize": { "x": 0, "y": 0, "w": 28, "h": 28 },
+    "sourceSize": { "w": 28, "h": 28 },
+    "duration": 120
+   },
+   {
+    "filename": "mascot 4.aseprite",
+    "frame": { "x": 112, "y": 0, "w": 28, "h": 28 },
+    "rotated": false,
+    "trimmed": false,
+    "spriteSourceSize": { "x": 0, "y": 0, "w": 28, "h": 28 },
+    "sourceSize": { "w": 28, "h": 28 },
+    "duration": 120
+   },
+   {
+    "filename": "mascot 5.aseprite",
+    "frame": { "x": 140, "y": 0, "w": 28, "h": 28 },
+    "rotated": false,
+    "trimmed": false,
+    "spriteSourceSize": { "x": 0, "y": 0, "w": 28, "h": 28 },
+    "sourceSize": { "w": 28, "h": 28 },
+    "duration": 300
+   },
+   {
+    "filename": "mascot 6.aseprite",
+    "frame": { "x": 168, "y": 0, "w": 28, "h": 28 },
+    "rotated": false,
+    "trimmed": false,
+    "spriteSourceSize": { "x": 0, "y": 0, "w": 28, "h": 28 },
+    "sourceSize": { "w": 28, "h": 28 },
+    "duration": 300
+   },
+   {
+    "filename": "mascot 7.aseprite",
+    "frame": { "x": 196, "y": 0, "w": 28, "h": 28 },
+    "rotated": false,
+    "trimmed": false,
+    "spriteSourceSize": { "x": 0, "y": 0, "w": 28, "h": 28 },
+    "sourceSize": { "w": 28, "h": 28 },
+    "duration": 300
+   },
+   {
+    "filename": "mascot 8.aseprite",
+    "frame": { "x": 224, "y": 0, "w": 28, "h": 28 },
+    "rotated": false,
+    "trimmed": false,
+    "spriteSourceSize": { "x": 0, "y": 0, "w": 28, "h": 28 },
+    "sourceSize": { "w": 28, "h": 28 },
+    "duration": 300
+   }
+ ],
+ "meta": {
+  "app": "http://www.aseprite.org/",
+  "version": "1.x-b3e34ac-dev",
+  "image": "mascot.png",
+  "format": "I8",
+  "size": { "w": 252, "h": 28 },
+  "scale": "1",
+  "frameTags": [
+   { "name": "idle", "from": 0, "to": 0, "direction": "forward", "color": "#000000ff" },
+   { "name": "bob", "from": 1, "to": 1, "direction": "forward", "color": "#000000ff" },
+   { "name": "blink", "from": 2, "to": 2, "direction": "forward", "color": "#000000ff" },
+   { "name": "talk", "from": 3, "to": 3, "direction": "forward", "color": "#000000ff" },
+   { "name": "talk2", "from": 4, "to": 4, "direction": "forward", "color": "#000000ff" },
+   { "name": "point", "from": 5, "to": 5, "direction": "forward", "color": "#000000ff" },
+   { "name": "nope", "from": 6, "to": 6, "direction": "forward", "color": "#000000ff" },
+   { "name": "cheer", "from": 7, "to": 7, "direction": "forward", "color": "#000000ff" },
+   { "name": "tap", "from": 8, "to": 8, "direction": "forward", "color": "#000000ff" }
+  ],
+  "layers": [
+   { "name": "mascot", "opacity": 255, "blendMode": "normal" }
+  ],
+  "slices": [
+  ]
+ }
+}

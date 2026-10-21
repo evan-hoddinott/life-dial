@@ -119,6 +119,16 @@ for _, tg in ipairs(co) do out:write(("  CALLOUT_%s = %d,\n"):format(tg[1]:upper
 out:write("};\n\n")
 sheet("summary_card", "SUMMARY_CARD")
 sheet("cracks", "CRACKS")
+-- tour: Sol (one frame per pose), the finger, mana pips and Sol's card
+local function tagEnum(prefix, tags)
+  out:write("enum {\n")
+  for _, tg in ipairs(tags) do out:write(("  %s_%s = %d,\n"):format(prefix, tg[1]:upper(), tg[2])) end
+  out:write("};\n\n")
+end
+tagEnum("SOL", sheet("mascot", "SOL"))
+tagEnum("FINGER", sheet("finger", "FINGER"))
+tagEnum("MANA", sheet("mana", "MANA"))
+sheet("sol_card", "SOL_CARD")
 -- full screens: art layer only (backgrounds come from the level maps)
 for _, s in ipairs({ { "screen_title", "ART_TITLE" }, { "screen_victory", "ART_VICTORY" },
                      { "screen_defeat", "ART_DEFEAT" } }) do

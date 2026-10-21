@@ -1,0 +1,28 @@
+{ "frames": [
+   {
+    "filename": "sol_card.aseprite",
+    "frame": { "x": 0, "y": 0, "w": 66, "h": 88 },
+    "rotated": false,
+    "trimmed": false,
+    "spriteSourceSize": { "x": 0, "y": 0, "w": 66, "h": 88 },
+    "sourceSize": { "w": 66, "h": 88 },
+    "duration": 100
+   }
+ ],
+ "meta": {
+  "app": "http://www.aseprite.org/",
+  "version": "1.x-b3e34ac-dev",
+  "image": "sol_card.png",
+  "format": "I8",
+  "size": { "w": 66, "h": 88 },
+  "scale": "1",
+  "frameTags": [
+   { "name": "card", "from": 0, "to": 0, "direction": "forward", "color": "#000000ff" }
+  ],
+  "layers": [
+   { "name": "sol_card", "opacity": 255, "blendMode": "normal" }
+  ],
+  "slices": [
+  ]
+ }
+}

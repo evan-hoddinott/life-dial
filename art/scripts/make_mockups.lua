@@ -84,7 +84,7 @@ end
 local function check(scene)
   for _, b in ipairs(boxes) do
     local d = farthest(b)
-    if d > BEZEL then issues[#issues + 1] = ("%s: %s clips the bezel (%.1f)"):format(scene, b.name, d) end
+    if not b.under and d > BEZEL then issues[#issues + 1] = ("%s: %s clips the bezel (%.1f)"):format(scene, b.name, d) end
   end
   for i = 1, #boxes do for j = i + 1, #boxes do
     if overlaps(boxes[i], boxes[j]) then
@@ -293,7 +293,7 @@ local function labelLine(img, parts, y)
 end
 
 -- 1. Overview -----------------------------------------------------------------------
-local function overview(n, lives, cur, name, opts)
+local function drawOverview(n, lives, cur, opts)
   opts = opts or {}
   local img = canvas()
   local ramp = P.ramp[P.SEATS[cur]]
@@ -304,7 +304,10 @@ local function overview(n, lives, cur, name, opts)
     local x, y = ringPos(opts.toast, n, RING)
     L.blit(img, ICON.cmd_damage, x - 8, y - 8)
   end
-  putC(img, text("P" .. cur, ramp[4], ramp[3]), 60, 30, "label")
+  if opts.rewind then  -- undo shortcut: the rewind chip takes the label's place for 5 s
+    chip(img, 60, 31, 8, N, "rewind chip")
+    L.blit(img, outlined(G.rewind), 53, 26)
+  else putC(img, text("P" .. cur, ramp[4], ramp[3]), 60, 30, "label") end
   number(img, lives[cur], 43, opts.toast and RED or nil)
   if opts.tip then
     -- first-time tooltip: dims the screen, explains this screen once, then never again
@@ -320,34 +323,40 @@ local function overview(n, lives, cur, name, opts)
       L.blit(img, kc, 26, 41 + (k - 1) * 13); L.blit(img, t, 26 + kc.width + 3, 42 + (k - 1) * 13)
     end
   end
-  save(img, name)
+  return img
 end
+local function overview(n, lives, cur, name, opts) save(drawOverview(n, lives, cur, opts), name) end
 
 overview(4, { 34, 40, 27, 40 }, 3, "1_overview")
 overview(8, { 34, 40, 27, 40, 22, 40, 18, 40 }, 3, "1b_overview_8p")
 overview(4, { 34, 40, 27, 40 }, 3, "1c_first_time_tip", { tip = true })
 
 -- 2. Player screen: buttons along the bottom like a hand of cards -------------------
-do
+local HAND = { "life", "cmd_damage", "poison", "back", "mult", "monarch", "more" }
+local function drawPlayer(life, opts)
+  opts = opts or {}
   local img = canvas()
   bg(img, GREEN)
   subject(img, "P3", GREEN)
-  local hand = { "life", "cmd_damage", "poison", "back", "monarch", "initiative", "more" }
-  for i, it in ipairs(hand) do
+  for i, it in ipairs(HAND) do
     local focus = it == "life"
     local x, y = handPos(i, focus)
     if it == "back" then
       chip(img, x, y, 8, P.ramp.O, "BACK chip")
       L.blit(img, outlined(G.back), x - 6, y - 5)
+    elseif it == "mult" then
+      chip(img, x, y, 8, RED, "chip mult")
+      putC(img, text("X1"), x, y - 5)
     else
       chip(img, x, y, 8, focus and GOLD or N, "chip " .. it, { gold = focus })
       if it == "more" then L.blit(img, outlined(G.more), x - 5, y - 3)
       else L.blit(img, ICON[it], x - 8, y - 8) end
     end
   end
-  number(img, 27, 22, nil, true)
-  save(img, "2_player")
+  number(img, life, 22, opts.remap, true)
+  return img
 end
+save(drawPlayer(27), "2_player")
 
 -- 3. Commander damage 1/2: how much? -------------------------------------------------
 local function victimCap(img, y)
@@ -431,6 +440,374 @@ do
   for i, r in ipairs(rows) do hint(img, r[1], r[2], 24 + (i - 1) * 13) end
   button(img, "GOT IT", 35, 34)
   save(img, "7_controls")
+end
+
+
+-- 8. Tutorial: Sol walks you through the dial (docs/TUTORIAL.md) -------------------------
+-- Each lesson is the real screen, dimmed except for a spotlight on the thing being taught.
+-- Sol peeks in from the cap opposite the spotlight, with a speech bubble that names the one
+-- input that moves the lesson on. Lesson pips ride the rim on the other cap. Only the overlay
+-- is layout-checked here; the screen under it is checked as its own mockup.
+local SOL = frames("mascot")
+local LESSONS = 8
+
+local DARKER = {}
+for _, ramp in pairs(P.ramp) do for k, c in ipairs(ramp) do DARKER[c] = ramp[math.max(1, k - 2)] end end
+for c = 1, 8 do DARKER[c] = math.max(1, c - 3) end
+
+-- A spot is a circle { x, y, r } or a box { x0, y0, x1, y1, box = true }.
+local function inSpot(sp, x, y)
+  if sp.box then return x >= sp[1] and x <= sp[3] and y >= sp[2] and y <= sp[4] end
+  return (x + 0.5 - sp[1]) ^ 2 + (y + 0.5 - sp[2]) ^ 2 <= sp[3] ^ 2
+end
+local function onEdge(sp, x, y)  -- the dashed gold ring just outside the spot; it marches on device
+  if sp.box then
+    local ox = x == sp[1] - 1 or x == sp[3] + 1
+    local oy = y == sp[2] - 1 or y == sp[4] + 1
+    local within = x >= sp[1] - 1 and x <= sp[3] + 1 and y >= sp[2] - 1 and y <= sp[4] + 1
+    return within and (ox or oy) and (x + y) // 2 % 2 == 0
+  end
+  local d = math.sqrt((x + 0.5 - sp[1]) ^ 2 + (y + 0.5 - sp[2]) ^ 2)
+  local a = math.atan(y + 0.5 - sp[2], x + 0.5 - sp[1])
+  return d > sp[3] and d <= sp[3] + 1.2 and math.floor((a + math.pi) / (2 * math.pi) * 24) % 2 == 0
+end
+local function spotlight(img, spots)
+  for y = 0, S - 1 do for x = 0, S - 1 do
+    local lit = false
+    for _, sp in ipairs(spots) do lit = lit or inSpot(sp, x, y) end
+    local c = img:getPixel(x, y)
+    if not lit and c ~= 0 then img:drawPixel(x, y, (x + y) % 2 == 0 and P.SHADOW or (DARKER[c] or c)) end
+  end end
+  for _, sp in ipairs(spots) do
+    for y = 0, S - 1 do for x = 0, S - 1 do
+      if onEdge(sp, x, y) then img:drawPixel(x, y, GOLD[4]) end
+    end end
+    if sp.box then reg("spotlight", sp[1] - 1, sp[2] - 1, sp[3] - sp[1] + 3, sp[4] - sp[2] + 3)
+    else regCircle("spotlight", sp[1], sp[2], sp[3] + 1) end
+    boxes[#boxes].under = true
+  end
+end
+
+-- Sol leans in from a cap; whatever passes the bezel is cut off. Only his face has to stay
+-- clear: the back of the ring can tuck behind the bubble.
+local function sol(img, pose, y0, scale)
+  local src = SOL[pose]
+  if scale == 2 then
+    local big = L.image(src.width * 2, src.height * 2)
+    for y = 0, src.height - 1 do for x = 0, src.width - 1 do
+      local c = src:getPixel(x, y)
+      if c ~= 0 then for k = 0, 3 do big:drawPixel(x * 2 + k % 2, y * 2 + k // 2, c) end end
+    end end
+    src = big
+  end
+  local x0 = 60 - src.width // 2
+  for y = 0, src.height - 1 do for x = 0, src.width - 1 do
+    local c, px, py = src:getPixel(x, y), x0 + x, y0 + y
+    if c ~= 0 and (px + 0.5 - R) ^ 2 + (py + 0.5 - R) ^ 2 <= (R - 4) ^ 2 then img:drawPixel(px, py, c) end
+  end end
+  local f = 10 * (scale or 1)
+  reg("Sol face", x0 + 2, y0 + f, src.width - 4, src.height - f - 2)
+  boxes[#boxes].under = true
+end
+
+-- Lesson pips on the rim: done = gold, this one = red, to come = gray.
+local function pips(img, step, top)
+  for i = 1, LESSONS do
+    local a = math.rad((top and -90 or 90) + (i - (LESSONS + 1) / 2) * 7 * (top and 1 or -1))
+    local px, py = math.floor(R + math.cos(a) * 51), math.floor(R + math.sin(a) * 51)
+    local c = i < step and GOLD[3] or i == step and RED[3] or P.GRAY
+    for k = 0, 3 do img:drawPixel(px + k % 2, py + k // 2, c) end
+  end
+end
+
+-- Speech bubble: cream card, dark text; keycap lines name the input, the verb in red.
+local function bubble(img, lines, cx, y0, tail)
+  local w = 0
+  for _, ln in ipairs(lines) do
+    w = math.max(w, type(ln) == "string" and #ln * 6 - 1 or keycap(ln[1]).width + 3 + #ln[2] * 6 - 1)
+  end
+  w = w + 8
+  local h = 3
+  for _, ln in ipairs(lines) do h = h + (type(ln) == "string" and 9 or 14) end
+  local x0 = cx - w // 2
+  local function rect(dx, dy, ww, hh, c)
+    for y = dy, dy + hh - 1 do for x = dx, dx + ww - 1 do
+      local corner = (x == dx or x == dx + ww - 1) and (y == dy or y == dy + hh - 1)
+      if not corner then img:drawPixel(x, y, c) end
+    end end
+  end
+  rect(x0, y0 + 2, w, h, P.SHADOW)
+  rect(x0 - 1, y0 - 1, w + 2, h + 2, P.OUTLINE)
+  rect(x0, y0, w, h, P.CREAM)
+  rect(x0, y0 + h - 2, w, 2, P.PALE)
+  for k = 0, 2 do  -- tail toward Sol
+    local ty = tail == "down" and y0 + h + k or y0 - 1 - k
+    for x = cx - 2 + k, cx + 2 - k do
+      img:drawPixel(x, ty, (x == cx - 2 + k or x == cx + 2 - k) and P.OUTLINE or (tail == "down" and P.PALE or P.CREAM))
+    end
+  end
+  local y = y0 + 3
+  for _, ln in ipairs(lines) do
+    if type(ln) == "string" then
+      local x = cx - (#ln * 6 - 1) // 2
+      for i = 1, #ln do F.glyph(img, ln:sub(i, i), x + (i - 1) * 6, y, 1, P.DARK, P.MID) end
+      y = y + 9
+    else
+      local k = keycap(ln[1])
+      local x = cx - (k.width + 3 + #ln[2] * 6 - 1) // 2
+      L.blit(img, k, x, y)
+      for i = 1, #ln[2] do F.glyph(img, ln[2]:sub(i, i), x + k.width + 3 + (i - 1) * 6, y + 3, 1, RED[2], RED[1]) end
+      y = y + 14
+    end
+  end
+  reg("bubble", x0 - 1, y0 - 1, w + 2, h + 6)
+end
+
+-- t: spots, lit (no dimming), top (Sol in the top cap), y (bubble top), solY, cx, pose, scale, step, lines
+-- t.under(img) draws between the spotlight and Sol (rim effects); t.over(img) on top of it all.
+local function overlay(img, t)
+  boxes = {}
+  if not t.lit then spotlight(img, t.spots or {}) end
+  if t.under then t.under(img) end
+  local solY = t.solY or (t.top and 2 or 88)
+  sol(img, t.pose or "talk", solY, t.scale)
+  if t.step then pips(img, t.step, not t.top) end
+  bubble(img, t.lines, t.cx or 60, t.y, t.top and "up" or "down")
+  if t.over then t.over(img) end
+  return img
+end
+local function lesson(name, img, t) save(overlay(img, t), name) end
+
+local L4 = { 34, 40, 27, 40 }
+local sx, sy = ringPos(3, 4, RING)
+local SEAT3 = { sx + 0.5, sy + 0.5, 13 }
+local NUMBER = { 31, 20, 88, 61, box = true }
+local function handSpot(i) local x, y = handPos(i, i == 1); return { x + 0.5, y + 0.5, 12 } end
+
+-- t0: Sol's card. The art box is a sunburst with Sol over it; the text box holds the prompts.
+local CARD = frames("sol_card").card
+local MANA = frames("mana")
+do
+  local img = canvas()
+  bg(img, N, N[3])
+  boxes = {}
+  local cx0, cy0 = 60 - CARD.width // 2, 16
+  put(img, CARD, cx0, cy0, "card")
+  L.blit(img, SOL.point, cx0 + 33 - 14, cy0 + 31 - 14)
+  local k = keycap("PRESS")
+  local word = "GO"
+  local w = k.width + 3 + #word * 6 - 1
+  L.blit(img, k, 60 - w // 2, cy0 + 60)
+  for i = 1, #word do F.glyph(img, word:sub(i, i), 60 - w // 2 + k.width + 3 + (i - 1) * 6, cy0 + 63, 1, RED[2], RED[1]) end
+  local skip = "HOLD SKIP"
+  for i = 1, #skip do F.glyph(img, skip:sub(i, i), 60 - (#skip * 6 - 1) // 2 + (i - 1) * 6, cy0 + 75, 1, P.MID, P.GRAY) end
+  save(img, "t0_intro")
+end
+lesson("t1_pick", drawOverview(4, L4, 3), { spots = { SEAT3 }, top = true, y = 31, step = 1,
+  lines = { "EACH CHIP IS", "A PLAYER.", { "TURN", "PICK" } } })
+lesson("t2_open", drawOverview(4, L4, 3), { spots = { SEAT3 }, top = true, y = 31, step = 2, pose = "point",
+  lines = { "NICE!", "NOW OPEN IT.", { "PRESS", "OPEN" } } })
+lesson("t3_life", drawPlayer(27), { spots = { NUMBER }, y = 65, step = 3,
+  lines = { "THEIR LIFE.", { "TURN", "TRY IT" } } })
+lesson("t4_undo", drawOverview(4, { 34, 40, 24, 40 }, 3, { rewind = true }), { spots = { { 60.5, 31.5, 12 } }, y = 48, step = 4,
+  lines = { "OOPS? EASY.", "JUST REWIND.", { "TAP", "UNDO" } } })
+lesson("t5_mult", drawPlayer(24), { spots = { handSpot(5) }, top = true, y = 31, cx = 66, step = 5, pose = "point",
+  lines = { "BIG SWING?", "X5 OR X10.", { "TAP", "MULT" } } })
+lesson("t6_sword", drawPlayer(24), { spots = { handSpot(2) }, top = true, y = 30, cx = 52, step = 6,
+  lines = { "CMDR DAMAGE", "LIVES HERE.", { "TAP", "SWORD" } } })
+lesson("t7_heart", drawPlayer(24), { spots = { handSpot(1) }, top = true, y = 31, cx = 52, step = 7,
+  lines = { "HIT EVERY", "OPPONENT.", { "TAP", "HEART" } } })
+lesson("t8_hold", drawOverview(4, L4, 3), { y = 57, step = 8,
+  lines = { "DICE AND MORE", { "HOLD", "MENU" } } })
+lesson("t9_ready", drawOverview(4, { 40, 40, 40, 40 }, 3), { pose = "cheer", y = 48, lit = true,
+  lines = { "YOU ARE", "READY!", { "PRESS", "PLAY" } } })
+lesson("t_skip", drawOverview(4, L4, 3), { pose = "nope", y = 34,
+  lines = { "LEAVE THE", "TOUR?", { "PRESS", "STAY" }, { "HOLD", "LEAVE" } } })
+
+
+-- 9. Input demos: the tour shows the input, not just names it --------------------------
+-- The bezel is the knob, so knob inputs play on the rim; touch inputs get a finger.
+--   TURN  gold comets chase around the bezel in the turn direction
+--   PRESS the whole screen drops like a button, the bezel lights, a ripple runs inward
+--   HOLD  the screen drops and stays down while a gold arc fills the bezel
+--   TAP   the finger slides to the target, dips, and a ripple pops off it
+local FINGER = frames("finger")
+
+local function saveAnim(imgs, name, ms)
+  local spr = P.newSprite(S, S)
+  for i, img in ipairs(imgs) do
+    if i > 1 then spr:newEmptyFrame() end
+    spr:newCel(spr.layers[1], i, img)
+    spr.frames[i].duration = (type(ms) == "table" and ms[i] or ms) / 1000
+  end
+  spr:resize(S * 2, S * 2)
+  spr:saveCopyAs(OUT .. name .. ".gif")
+  spr:close()
+end
+
+local function rimDot(img, deg, c, w)
+  local a = math.rad(deg)
+  for r = 56, 56 + (w or 1) do
+    local x, y = math.floor(R + math.cos(a) * r + 0.5), math.floor(R + math.sin(a) * r + 0.5)
+    if x >= 0 and y >= 0 and x < S and y < S then img:drawPixel(x, y, c) end
+  end
+end
+
+-- TURN: three comets 120 degrees apart, a fading tail behind a bright arrowhead.
+local function comets(head)
+  return function(img)
+    for k = 0, 2 do
+      local h = head + k * 120
+      for j = 30, 0, -1 do
+        local t = j / 30
+        local c = t < 0.1 and P.CREAM or t < 0.3 and GOLD[5] or t < 0.6 and GOLD[4] or GOLD[3]
+        rimDot(img, h - t * 40, c, t < 0.6 and 3 or 2)
+      end
+      for j = 1, 3 do  -- arrowhead: a short spike either side of the head, pointing clockwise
+        rimDot(img, h + j * 1.5, P.CREAM, 3 - j)
+        local a = math.rad(h - j * 1.2)
+        for _, r in ipairs({ 56 - j, 59 + j }) do
+          local x, y = math.floor(R + math.cos(a) * r + 0.5), math.floor(R + math.sin(a) * r + 0.5)
+          if x >= 0 and y >= 0 and x < S and y < S and r < 60 then img:drawPixel(x, y, GOLD[5]) end
+        end
+      end
+    end
+  end
+end
+
+-- PRESS/HOLD: the whole screen drops dy px like a pressed button; the gap at the top becomes
+-- an inner shadow and the bezel lights up. Pure shifts, so text stays crisp.
+local function sink(img, dy, rim)
+  local out = L.image(S, S)
+  for y = 0, S - 1 do for x = 0, S - 1 do
+    local u, v = x + 0.5 - R, y + 0.5 - R
+    local d = math.sqrt(u * u + v * v)
+    if d <= R then
+      local c = y - dy >= 0 and img:getPixel(x, y - dy) or 0
+      local dTop = math.sqrt(u * u + (v - dy) ^ 2)  -- distance in the shifted frame
+      if dTop > R - 4 then c = P.SHADOW end                              -- inner shadow where the top lifted off
+      if d > R - 4.5 and d <= R - 2 then c = rim or GOLD[3] end          -- the lit bezel
+      if d > R - 2 then c = P.SHADOW end
+      out:drawPixel(x, y, c)
+    end
+  end end
+  return out
+end
+local function ripple(img, r, c)
+  for y = 0, S - 1 do for x = 0, S - 1 do
+    local d = math.sqrt((x + 0.5 - R) ^ 2 + (y + 0.5 - R) ^ 2)
+    if d > r and d <= r + 1 and (x + y) % 2 == 0 then img:drawPixel(x, y, c) end
+  end end
+end
+local function ringAt(img, cx, cy, r, c)
+  for y = 0, S - 1 do for x = 0, S - 1 do
+    local d = math.sqrt((x + 0.5 - cx) ^ 2 + (y + 0.5 - cy) ^ 2)
+    if d > r and d <= r + 1.1 then img:drawPixel(x, y, c) end
+  end end
+end
+local function arcFill(img, frac)
+  for deg = 0, math.floor(360 * frac) do rimDot(img, deg - 90, deg > 360 * frac - 10 and P.CREAM or GOLD[5], 2) end
+end
+
+-- t1 TURN: 12 frames, each comet moves 10 degrees, so the loop is seamless.
+do
+  local t1 = { spots = { SEAT3 }, top = true, y = 31, step = 1, lines = { "EACH CHIP IS", "A PLAYER.", { "TURN", "PICK" } } }
+  local imgs = {}
+  for f = 0, 11 do
+    t1.under = comets(f * 10)
+    t1.pose = f % 6 < 3 and "talk" or "idle"
+    imgs[#imgs + 1] = overlay(drawOverview(4, L4, 3), t1)
+    if f == 0 then check("anim_turn") else boxes = {} end
+  end
+  saveAnim(imgs, "anim_turn", 70)
+end
+
+-- t2 PRESS: rest, press in over two frames, a ripple runs inward, spring back past 1 and settle.
+do
+  local t2 = { spots = { SEAT3 }, top = true, y = 31, step = 2, pose = "point",
+               lines = { "NICE!", "NOW OPEN IT.", { "PRESS", "OPEN" } } }
+  local seq = { { 0 }, { 1, nil, GOLD[2] }, { 2, 46, GOLD[4] }, { 2, 36, GOLD[3] }, { 2, 26, GOLD[3] },
+                { 0 }, { 0 } }
+  local imgs, ms = {}, { 500, 50, 70, 80, 80, 90, 400 }
+  for i, st in ipairs(seq) do
+    t2.under = st[2] and function(img) ripple(img, st[2], P.CREAM) end or nil  -- under the bubble
+    local img = overlay(drawOverview(4, L4, 3), t2)
+    if i == 1 then check("anim_press") else boxes = {} end
+    imgs[#imgs + 1] = st[1] > 0 and sink(img, st[1], st[3]) or img
+  end
+  saveAnim(imgs, "anim_press", ms)
+end
+
+-- t4 TAP: the finger eases in from the lower right, dips, the chip flashes and a ripple pops.
+do
+  local t4 = { spots = { { 60.5, 31.5, 12 } }, y = 48, step = 4, lines = { "OOPS? EASY.", "JUST REWIND.", { "TAP", "UNDO" } } }
+  local tx, ty = 60, 31  -- fingertip target: the rewind chip
+  local path = { { 104, 70 }, { 88, 56 }, { 74, 44 }, { 66, 37 }, { 62, 33 }, { 61, 32 } }
+  local imgs, ms = {}, {}
+  local function frame(px, py, pose, extra, dur)
+    local img = overlay(drawOverview(4, { 34, 40, 24, 40 }, 3, { rewind = true }), t4)
+    if #imgs == 0 then check("anim_tap") else boxes = {} end
+    if extra then extra(img) end
+    L.blit(img, FINGER[pose], px - 4, py - 1)
+    imgs[#imgs + 1] = img; ms[#ms + 1] = dur
+  end
+  frame(130, 130, "point", nil, 400)                       -- off screen: a beat of plain lesson
+  for i, p in ipairs(path) do frame(p[1], p[2], "point", nil, 50) end
+  frame(tx, ty + 1, "press", function(img) ringAt(img, tx + 0.5, ty + 0.5, 9, P.CREAM) end, 90)
+  frame(tx, ty + 1, "press", function(img) ringAt(img, tx + 0.5, ty + 0.5, 12, P.CREAM) end, 70)
+  frame(tx + 1, ty + 2, "point", function(img) ringAt(img, tx + 0.5, ty + 0.5, 15, GOLD[4]) end, 70)
+  frame(tx + 3, ty + 5, "point", nil, 300)
+  for i = #path, 1, -1 do frame(path[i][1] + 3, path[i][2] + 5, "point", nil, 40) end
+  saveAnim(imgs, "anim_tap", ms)
+end
+
+-- t8 HOLD: press in, the bezel fills clockwise while it's held, flash, release.
+do
+  local t8 = { y = 57, step = 8, lines = { "DICE AND MORE", { "HOLD", "MENU" } } }
+  local base = overlay(drawOverview(4, L4, 3), t8); check("anim_hold")
+  local imgs, ms = { base:clone() }, { 500 }
+  imgs[#imgs + 1] = sink(base, 1, GOLD[2]); ms[#ms + 1] = 50
+  for k = 1, 8 do
+    local img = sink(base, 2, GOLD[2])
+    arcFill(img, k / 8)
+    imgs[#imgs + 1] = img; ms[#ms + 1] = 90
+  end
+  local flash = sink(base, 2, GOLD[4]); arcFill(flash, 1)
+  imgs[#imgs + 1] = flash; ms[#ms + 1] = 120
+  imgs[#imgs + 1] = base:clone(); ms[#ms + 1] = 600
+  saveAnim(imgs, "anim_hold", ms)
+end
+
+
+-- Lesson done: Sol taps (turns sideways), two colorless mana pop out and fly into the
+-- lesson pip, which turns gold. Then he untaps. Shown on lesson 1.
+do
+  local base = { spots = { SEAT3 }, top = true, y = 31, step = 1, lines = { "EACH CHIP IS", "A PLAYER.", { "TURN", "PICK" } } }
+  local got = { spots = { SEAT3 }, top = true, y = 31, step = 1, lines = { "NICE!" } }
+  local a = math.rad(90 + (1 - (LESSONS + 1) / 2) * 7 * -1)
+  local px, py = R + math.cos(a) * 51, R + math.sin(a) * 51
+  local imgs, ms = {}, {}
+  local function frame(t, pose, step, mana, dur)
+    t.pose, t.step = pose, step
+    local img = overlay(drawOverview(4, L4, 3), t)
+    if #imgs == 0 then check("anim_done") else boxes = {} end
+    for _, m in ipairs(mana or {}) do L.blit(img, MANA.c, math.floor(m[1]) - 5, math.floor(m[2]) - 5) end
+    imgs[#imgs + 1] = img; ms[#ms + 1] = dur
+  end
+  frame(base, "talk", 1, nil, 400)
+  frame(got, "cheer", 1, nil, 160)
+  frame(got, "tap", 1, { { 50, 22 }, { 70, 22 } }, 120)
+  for k = 1, 6 do  -- swing out wide, then home in on the pip
+    local t = k / 6
+    local function at(sx, side)
+      local cx, cy = sx + side * 30, 70
+      return { (1 - t) ^ 2 * sx + 2 * (1 - t) * t * cx + t * t * px, (1 - t) ^ 2 * 22 + 2 * (1 - t) * t * cy + t * t * py }
+    end
+    frame(got, "tap", 1, { at(50, -1), at(70, 1) }, 50)
+  end
+  frame(got, "cheer", 2, nil, 140)
+  frame(got, "idle", 2, nil, 600)
+  saveAnim(imgs, "anim_done", ms)
 end
 
 if #issues == 0 then print("layout: no issues")
