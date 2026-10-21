@@ -37,7 +37,10 @@ struct SerialStub {
   char read() { char c = input[0]; input.erase(0, 1); return c; }
   void print(const char *s) {
     for (; *s; ++s) {
-      if (*s == '\n') { emscripten_log(EM_LOG_CONSOLE, "%s", line.c_str()); line.clear(); }
+      if (*s == '\n') {  // one line at a time to the page (feedback grabs the "state" line), else the console
+        EM_ASM({ const l = UTF8ToString($0); Module.onSerial ? Module.onSerial(l) : console.log(l); }, line.c_str());
+        line.clear();
+      }
       else line += *s;
     }
   }

@@ -6,6 +6,13 @@
 <meta name="theme-color" content="#0d0a14">
 <title>Life Dial</title>
 <meta name="description" content="A Balatro-flavoured MTG life counter for the M5Stack Dial, running its real firmware in your browser.">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/favicon.png" type="image/png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Life Dial">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@400;600;700&display=swap" rel="stylesheet">
@@ -23,8 +30,9 @@
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; min-height: 100%; background: var(--shadow); color: var(--cream); font-family: var(--font); }
-  body { overflow-x: hidden; -webkit-tap-highlight-color: transparent; }
-  button { font: inherit; }
+  body { overflow-x: hidden; -webkit-tap-highlight-color: transparent; overscroll-behavior: none; }
+  button, input, textarea { font: inherit; }
+  [hidden] { display: none !important; }
 
   #swirl { position: fixed; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; z-index: 0; }
 
@@ -51,7 +59,7 @@
   .key { display: inline-block; padding: 1px 7px 2px; border: 2px solid var(--light); border-radius: 4px;
     color: var(--cream); font-weight: 600; font-size: 14px; background: var(--outline); white-space: nowrap; }
 
-  .buttons { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .buttons { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px 10px; }
   .btn { --c: var(--blue); --c-dk: var(--blue-dk); position: relative; border: 0; border-radius: 8px; color: var(--cream);
     background: var(--c); padding: 12px 6px 10px; font-weight: 700; font-size: 17px; letter-spacing: .06em; cursor: pointer;
     box-shadow: 0 5px 0 var(--c-dk), 0 5px 0 2px var(--shadow); text-shadow: 2px 2px 0 #0d0a1488;
@@ -62,6 +70,22 @@
   .btn.orange { --c: var(--orange); --c-dk: var(--orange-dk); }
   .btn.red { --c: var(--red); --c-dk: var(--red-dk); }
   .btn.off { --c: var(--mid); --c-dk: var(--dark); color: var(--light); }
+  .btn.gold { --c: var(--gold); --c-dk: #9a5f12; }
+  .badge { position: absolute; top: -9px; right: -7px; background: var(--red-lt); color: var(--cream); font-size: 11px;
+    padding: 2px 6px 1px; border-radius: 6px; box-shadow: 0 2px 0 var(--red-dk); letter-spacing: .08em;
+    animation: jig 1.6s ease-in-out infinite; pointer-events: none; }
+
+  /* options: label + chunky ON/OFF chip */
+  .opts { display: grid; gap: 8px; }
+  .opt { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--pale); font-size: 15px; }
+  .chip { min-width: 64px; border: 0; border-radius: 6px; padding: 5px 10px 4px; font-weight: 700; font-size: 14px; cursor: pointer;
+    color: var(--cream); background: var(--green, #2f9a4a); box-shadow: 0 3px 0 #1d5a35; letter-spacing: .08em;
+    touch-action: manipulation; }
+  .chip[aria-pressed="false"] { background: var(--mid); box-shadow: 0 3px 0 var(--outline); color: var(--light); }
+  .chip.act { background: var(--blue); box-shadow: 0 3px 0 var(--blue-dk); }
+  .chip:active { transform: translateY(2px); box-shadow: none; }
+  .chip:focus-visible { outline: 3px solid var(--gold-lt); outline-offset: 2px; }
+  .hint { color: var(--light); font-size: 13px; text-align: center; margin: 2px 0 0; }
   @keyframes jig { 25% { transform: rotate(-3deg) scale(1.04); } 75% { transform: rotate(3deg) scale(1.04); } }
 
   .foot { text-align: center; color: var(--gray); font-size: 13px; }
@@ -91,20 +115,58 @@
   .dropin { animation: dropin .7s cubic-bezier(.3, 1.5, .5, 1); }
   @keyframes dropin { from { transform: translateY(-40px) scale(.7) rotate(-8deg); opacity: 0; } }
 
+  /* ---- dialogs (what's new, feedback) and the new-build toast ---- */
+  dialog.panel { color: var(--cream); width: min(440px, calc(100vw - 32px)); max-height: min(80dvh, 640px); overflow: auto; padding: 20px; }
+  dialog.panel[open] { animation: pop .35s cubic-bezier(.3, 1.6, .5, 1); }
+  dialog.panel:not([open]) { display: none; }
+  dialog::backdrop { background: #0d0a14b8; }
+  dialog h2:focus { outline: none; }
+  dialog h2 { margin: 0; text-align: center; font-size: 26px; color: var(--gold-lt); text-shadow: 2px 2px 0 var(--shadow); }
+  .news { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+  .news li { background: var(--dark); border-radius: 8px; padding: 8px 10px; display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; }
+  .news .when { color: var(--gray); font-size: 13px; grid-column: 2; }
+  .news .what { color: var(--pale); font-size: 15px; grid-column: 2; grid-row: 1; }
+  .news .tag { grid-row: 1 / span 2; align-self: center; font-size: 11px; padding: 2px 5px 1px; border-radius: 5px; background: var(--mid); color: var(--light); }
+  .news li.fresh .tag { background: var(--red); color: var(--cream); }
+  label.field { display: grid; gap: 5px; color: var(--light); font-size: 14px; }
+  .field textarea, .field input { width: 100%; color: var(--cream); background: var(--shadow); border: 2px solid var(--mid); border-radius: 8px;
+    padding: 9px 10px; font-size: 16px; resize: vertical; }
+  .field textarea { min-height: 120px; }
+  .field textarea:focus, .field input:focus { outline: none; border-color: var(--gold); }
+  .status { min-height: 1.3em; margin: 0; text-align: center; color: var(--pale); font-size: 15px; }
+  .status.bad { color: var(--red-lt); }
+  .status.good { color: var(--green-lt, #6ad45a); }
+  .toast { position: fixed; left: 50%; top: calc(14px + env(safe-area-inset-top)); transform: translateX(-50%); z-index: 6;
+    display: flex; gap: 12px; align-items: center; padding: 10px 12px 10px 16px; font-size: 16px;
+    animation: pop .35s cubic-bezier(.3, 1.6, .5, 1); white-space: nowrap; }
+  .toast .btn { padding: 7px 12px 6px; font-size: 15px; }
+
+  /* phones: the menu panel becomes a sheet behind MENU */
+  .menu-btn, .scrim { display: none; }
   .title-m { display: none; }
   .coarse { display: none; }
   @media (pointer: coarse) { .fine { display: none; } .coarse { display: inline; } }
   @media (max-width: 820px) {
-    main { grid-template-columns: 1fr; gap: 18px; padding-top: 18px; }
-    .title-m { display: block; order: 0; font-size: 44px; }
-    .stage { order: 1; }
-    .panel.side { order: 2; max-width: 460px; width: 100%; justify-self: center; }
-    .panel.side .title, .panel.side .sub { display: none; }
-    :root { --dial: min(92vw, 62vh, 520px); }
+    html, body { overflow: hidden; height: 100%; }
+    main { z-index: auto; grid-template-columns: 1fr; gap: 10px; align-content: center;  /* let the sheet stack over the scrim */
+      padding: calc(12px + env(safe-area-inset-top)) 12px calc(84px + env(safe-area-inset-bottom)); }
+    .title-m { display: block; font-size: clamp(30px, 9vw, 44px); }
+    :root { --dial: min(94vw, calc(100dvh - 200px), 560px); }
+    .panel.side { position: fixed; z-index: 5; left: 0; right: 0; bottom: 0; max-height: 86dvh; overflow: auto;
+      margin: 0 auto; max-width: 520px; border-radius: 18px 18px 0 0; border-bottom: 0;
+      padding-bottom: calc(18px + env(safe-area-inset-bottom));
+      transform: translateY(105%); transition: transform .3s cubic-bezier(.3, 1.3, .5, 1); }
+    .panel.side.open { transform: none; }
+    .panel.side .title { font-size: 34px; }
+    .scrim { display: block; position: fixed; inset: 0; z-index: 4; background: #0d0a14aa; opacity: 0; pointer-events: none; transition: opacity .2s; }
+    .scrim.open { opacity: 1; pointer-events: auto; }
+    .menu-btn { display: block; position: fixed; z-index: 3; left: 50%; transform: translateX(-50%);
+      bottom: calc(16px + env(safe-area-inset-bottom)); padding: 12px 34px 10px; font-size: 19px; }
+    .menu-btn:active { transform: translate(-50%, 4px); }
+    .menu-btn:hover { animation: none; }
   }
-  @media (prefers-reduced-motion: reduce) {
-    .title span, .float, .btn:hover, .dropin, .start .panel { animation: none; }
-  }
+  .still .title span, .still .float, .still .btn:hover, .still .dropin, .still .start .panel,
+  .still dialog.panel[open], .still .toast, .still .badge { animation: none; }
 </style>
 </head>
 <body>
@@ -112,7 +174,7 @@
 
 <main>
   <div class="title title-m" aria-hidden="true">LIFE DIAL</div>
-  <section class="panel side">
+  <section class="panel side" id="menu">
     <h1 class="title">LIFE DIAL</h1>
     <div class="sub">MTG life counter for the <b>M5Stack Dial</b></div>
     <div class="card">
@@ -125,9 +187,21 @@
         <dt><span class="key">TAP</span></dt><dd>the screen</dd>
       </dl>
     </div>
+    <div class="card">
+      <h2>OPTIONS</h2>
+      <div class="opts">
+        <div class="opt">Sound <button class="chip" id="optSound" aria-pressed="true">ON</button></div>
+        <div class="opt">Motion <button class="chip" id="optMotion" aria-pressed="true">ON</button></div>
+        <div class="opt" id="rowAwake" hidden>Keep screen on <button class="chip" id="optAwake" aria-pressed="true">ON</button></div>
+        <div class="opt" id="rowFull" hidden>Fullscreen <button class="chip act" id="optFull">GO</button></div>
+        <div class="opt" id="rowInstall" hidden>Add to home screen <button class="chip act" id="optInstall">INSTALL</button></div>
+      </div>
+      <p class="hint" id="iosHint" hidden>On iPhone: Share → Add to Home Screen</p>
+    </div>
     <div class="buttons">
       <button class="btn" id="tour" title="Replay the Sol tour">TOUR</button>
-      <button class="btn orange" id="sound">SOUND</button>
+      <button class="btn gold" id="newsBtn">WHAT'S NEW<span class="badge" id="newsBadge" hidden>NEW</span></button>
+      <button class="btn orange" id="fbBtn">FEEDBACK</button>
       <button class="btn red" id="reset" title="Wipe this browser's table and settings">RESET</button>
     </div>
     <div class="foot">Real Dial firmware, compiled to WebAssembly<span id="build"></span></div>
@@ -138,6 +212,33 @@
       aria-label="Life Dial. Drag the ring to turn, click it to press, tap the screen."></canvas></div>
   </div>
 </main>
+
+<div class="scrim" id="scrim"></div>
+<button class="btn menu-btn" id="menuBtn" aria-controls="menu">MENU<span class="badge" id="menuBadge" hidden>NEW</span></button>
+
+<dialog class="panel" id="news">
+  <h2 tabindex="-1" autofocus>WHAT'S NEW</h2>
+  <ul class="news" id="newsList"></ul>
+  <button class="btn" data-close>CLOSE</button>
+</dialog>
+
+<dialog class="panel" id="fb">
+  <h2>FEEDBACK</h2>
+  <form id="fbForm" method="dialog" style="display: grid; gap: 12px">
+    <label class="field">What happened? What felt off? What would you change?
+      <textarea id="fbMsg" maxlength="3000" required autofocus placeholder="The life total jumped by 2 when I..."></textarea></label>
+    <label class="field">Your name (optional)
+      <input id="fbName" maxlength="60" autocomplete="nickname"></label>
+    <p class="status" id="fbStatus"></p>
+    <div class="buttons">
+      <button class="btn off" type="button" data-close>CLOSE</button>
+      <button class="btn orange" type="submit" id="fbSend">SEND</button>
+    </div>
+    <p class="hint">Goes to Evan as a GitHub issue, with the build, your browser and the Dial's current state.</p>
+  </form>
+</dialog>
+
+<div class="panel toast" id="toast" role="status" hidden>New build is out! <button class="btn" id="reload">RELOAD</button></div>
 
 <div class="start" id="start">
   <div class="panel">
@@ -157,7 +258,12 @@ const store = {
   get(k) { try { return localStorage.getItem(k); } catch { return null; } },
   set(k, v) { try { localStorage.setItem(k, v); } catch {} },
 };
-const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const BUILD = "__BUILD__";  // stamped by build.sh
+const phone = matchMedia("(max-width: 820px)");
+const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+let motion = store.get("lifedial.web.motion") ?? (matchMedia("(prefers-reduced-motion: reduce)").matches ? "0" : "1");
+let reduceMotion = motion === "0";
+document.documentElement.classList.toggle("still", reduceMotion);
 
 // ---------------------------------------------------------------------------
 // Firmware bridge (firmware/web/platform.cpp)
@@ -389,8 +495,10 @@ $("stage").addEventListener("wheel", (e) => {
   if (n) { wheelAcc -= n * 50; turn(Math.max(-4, Math.min(4, n))); }
 }, { passive: false });
 
+const busy = () => !$("start").hidden || document.querySelector("dialog[open]") || $("menu").classList.contains("open");
 addEventListener("keydown", (e) => {
-  if (!fw.ready || !$("start").hidden) return;
+  if (e.key === "Escape" && $("menu").classList.contains("open")) return openMenu(false);
+  if (!fw.ready || busy() || e.target.matches?.("input, textarea")) return;
   const k = e.key;
   if (k === " " || k === "Enter") { if (!e.repeat) setButton(true); }
   else if (k === "ArrowRight" || k === "ArrowUp" || k === "d" || k === "w") turn(1);
@@ -398,7 +506,7 @@ addEventListener("keydown", (e) => {
   else return;
   e.preventDefault();
 });
-addEventListener("keyup", (e) => { if (e.key === " " || e.key === "Enter") { e.preventDefault(); setButton(false); } });
+addEventListener("keyup", (e) => { if ((e.key === " " || e.key === "Enter") && buttonDown) { e.preventDefault(); setButton(false); } });
 addEventListener("blur", () => setButton(false));
 
 // ---------------------------------------------------------------------------
@@ -420,16 +528,66 @@ function startAudio() {
     audio = { ac, gain };
   } catch (err) { console.warn("no audio", err); }
 }
-function showSound() {
-  $("sound").textContent = muted ? "MUTED" : "SOUND";
-  $("sound").classList.toggle("off", muted);
-  if (audio) audio.gain.gain.value = muted ? 0 : .28;
-}
-showSound();
 // Buttons give focus back to the page so space keeps pressing the Dial.
 const click = (id, fn) => $(id).addEventListener("click", (e) => { fn(e); e.currentTarget.blur(); });
-click("sound", () => { muted = !muted; store.set("lifedial.web.muted", muted ? "1" : "0"); showSound(); });
-click("tour", () => { fw.serial("tour"); flash = 1; });
+function chip(id, on, label) { const b = $(id); b.setAttribute("aria-pressed", on); b.textContent = label ?? (on ? "ON" : "OFF"); }
+
+// ---------------------------------------------------------------------------
+// Options
+function showSound() { chip("optSound", !muted); if (audio) audio.gain.gain.value = muted ? 0 : .28; }
+showSound();
+click("optSound", () => { muted = !muted; store.set("lifedial.web.muted", muted ? "1" : "0"); showSound(); });
+
+chip("optMotion", !reduceMotion);
+click("optMotion", () => {
+  reduceMotion = !reduceMotion;
+  store.set("lifedial.web.motion", reduceMotion ? "0" : "1");
+  document.documentElement.classList.toggle("still", reduceMotion);
+  dial.style.setProperty("--tx", "0deg"); dial.style.setProperty("--ty", "0deg");
+  chip("optMotion", !reduceMotion);
+});
+
+// Keep the screen awake during a game (phones dim and lock otherwise).
+let awake = store.get("lifedial.web.awake") !== "0", wakeLock = null;
+async function syncWake() {
+  if (!("wakeLock" in navigator)) return;
+  const want = awake && $("start").hidden && document.visibilityState === "visible";
+  try {
+    if (want && !wakeLock) { wakeLock = await navigator.wakeLock.request("screen"); wakeLock.addEventListener("release", () => { wakeLock = null; }); }
+    else if (!want && wakeLock) { await wakeLock.release(); wakeLock = null; }
+  } catch {}
+}
+if ("wakeLock" in navigator) { $("rowAwake").hidden = false; chip("optAwake", awake); }
+click("optAwake", () => { awake = !awake; store.set("lifedial.web.awake", awake ? "1" : "0"); chip("optAwake", awake); syncWake(); });
+document.addEventListener("visibilitychange", () => { syncWake(); if (document.visibilityState === "visible") checkBuild(); });
+
+// Fullscreen (Android and desktop; iPhone Safari has no fullscreen for pages, so it's hidden there)
+if (document.fullscreenEnabled && !standalone) $("rowFull").hidden = false;
+const showFull = () => chip("optFull", true, document.fullscreenElement ? "EXIT" : "GO");
+click("optFull", () => { document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen().catch(() => {}); });
+document.addEventListener("fullscreenchange", showFull);
+
+// Install: Chrome/Android hands us a prompt; iPhone needs Share → Add to Home Screen.
+let installPrompt = null;
+addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); installPrompt = e; $("rowInstall").hidden = false; });
+click("optInstall", async () => { if (!installPrompt) return; installPrompt.prompt(); await installPrompt.userChoice; installPrompt = null; $("rowInstall").hidden = true; });
+addEventListener("appinstalled", () => { $("rowInstall").hidden = true; });
+if (/iPhone|iPad|iPod/.test(navigator.userAgent) && !standalone) $("iosHint").hidden = false;
+if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost"))
+  navigator.serviceWorker.register("sw.js").catch(() => {});
+
+// ---------------------------------------------------------------------------
+// Menu sheet (phones), buttons
+function openMenu(open) {
+  $("menu").classList.toggle("open", open);
+  $("scrim").classList.toggle("open", open);
+  $("menuBtn").hidden = open;
+  if (open) markSeen(false);
+}
+click("menuBtn", () => openMenu(true));
+$("scrim").addEventListener("click", () => openMenu(false));
+phone.addEventListener("change", () => openMenu(false));
+click("tour", () => { openMenu(false); fw.serial("tour"); flash = 1; });
 click("reset", () => {
   if (!confirm("Wipe the table and settings saved in this browser?")) return;
   try { for (const k of Object.keys(localStorage)) if (k.startsWith("lifedial.") && !k.startsWith("lifedial.web.")) localStorage.removeItem(k); } catch {}
@@ -438,9 +596,103 @@ click("reset", () => {
 click("play", () => {
   $("start").hidden = true;
   startAudio();
+  syncWake();
   $("stage").classList.add("dropin");
 });
-fetch("version.json").then((r) => r.json()).then((v) => { $("build").textContent = ` · ${v.sha}`; }).catch(() => {});
+for (const b of document.querySelectorAll("[data-close]")) b.addEventListener("click", () => b.closest("dialog").close());
+for (const d of document.querySelectorAll("dialog")) d.addEventListener("click", (e) => { if (e.target === d) d.close(); });  // backdrop
+
+// ---------------------------------------------------------------------------
+// What's new: recent commits from version.json. The badge shows when a build
+// newer than the one you last looked at is live; a toast offers a reload when
+// a build lands while the page is open.
+let version = null;
+const stamped = !BUILD.startsWith("__");
+async function fetchVersion() {
+  try { return await (await fetch("version.json", { cache: "no-store" })).json(); } catch { return null; }
+}
+function markSeen(open) {
+  if (!version) return;
+  const seen = store.get("lifedial.web.seen");
+  const list = $("newsList");
+  list.textContent = "";
+  let fresh = !!seen && seen !== version.sha;
+  for (const c of version.changes || []) {
+    if (c.sha === seen) fresh = false;
+    const li = document.createElement("li");
+    li.className = fresh ? "fresh" : "";
+    const tag = document.createElement("span"); tag.className = "tag"; tag.textContent = fresh ? "NEW" : c.sha;
+    const what = document.createElement("span"); what.className = "what"; what.textContent = c.subject;
+    const when = document.createElement("span"); when.className = "when"; when.textContent = c.date;
+    li.append(tag, what, when);
+    list.append(li);
+  }
+  if (open) {
+    store.set("lifedial.web.seen", version.sha);
+    $("newsBadge").hidden = $("menuBadge").hidden = true;
+  }
+}
+click("newsBtn", () => { markSeen(true); $("news").showModal(); });
+fetchVersion().then((v) => {
+  if (!v) return;
+  version = v;
+  $("build").textContent = ` · ${v.sha}`;
+  const seen = store.get("lifedial.web.seen");
+  if (!seen) store.set("lifedial.web.seen", v.sha);  // first visit: nothing is "new" yet
+  else if (seen !== v.sha) $("newsBadge").hidden = $("menuBadge").hidden = false;
+});
+async function checkBuild() {
+  if (!stamped) return;
+  const v = await fetchVersion();
+  if (v && v.sha !== BUILD) $("toast").hidden = false;
+}
+setInterval(checkBuild, 3 * 60 * 1000);
+click("reload", () => location.reload());
+
+// ---------------------------------------------------------------------------
+// Feedback -> /api/feedback (server/feedback.py) -> a GitHub issue. Falls back to
+// copying the report when the endpoint isn't there.
+let stateWaiter = null;
+function dialState() {
+  return new Promise((done) => {
+    if (!fw.ready) return done("");
+    const t = setTimeout(() => { stateWaiter = null; done(""); }, 600);
+    stateWaiter = (line) => { clearTimeout(t); stateWaiter = null; done(line); };
+    fw.serial("s");
+  });
+}
+$("fbName").value = store.get("lifedial.web.name") || "";
+click("fbBtn", () => { openMenu(false); $("fbStatus").textContent = ""; $("fbStatus").className = "status"; $("fb").showModal(); });
+$("fbForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const status = $("fbStatus"), send = $("fbSend");
+  const message = $("fbMsg").value.trim();
+  if (!message) return;
+  store.set("lifedial.web.name", $("fbName").value.trim());
+  const report = {
+    message, name: $("fbName").value.trim(), build: version?.sha || BUILD, state: await dialState(),
+    ua: navigator.userAgent, screen: `${screen.width}x${screen.height} (${Math.round(devicePixelRatio * 100) / 100}x)`,
+    viewport: `${innerWidth}x${innerHeight}`, standalone,
+  };
+  send.disabled = true; status.className = "status"; status.textContent = "Sending…";
+  let ok = false, code = 0;
+  try {
+    const r = await fetch("/api/feedback", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(report) });
+    ok = r.ok; code = r.status;
+  } catch {}
+  send.disabled = false;
+  if (ok) {
+    status.className = "status good"; status.textContent = "Sent! Thank you 🃏";
+    $("fbMsg").value = "";
+    setTimeout(() => $("fb").open && $("fb").close(), 1600);
+    return;
+  }
+  const text = `${message}\n\n— ${report.name || "anonymous"} · build ${report.build} · ${report.ua}\n${report.state}`;
+  try { await navigator.clipboard.writeText(text); } catch {}
+  status.className = "status bad";
+  status.textContent = code === 429 ? "That's a lot of feedback! Try again in a bit." :
+    "Couldn't send it. Your report is copied, so you can paste it to Evan.";
+});
 
 // ---------------------------------------------------------------------------
 // Background: a Balatro-style paint swirl in the Dial body's colors, dithered and
@@ -487,15 +739,16 @@ fetch("version.json").then((r) => r.json()).then((v) => { $("build").textContent
   const PIX = 5;  // css px per swirl pixel
   function size() { cv.width = Math.ceil(innerWidth / PIX); cv.height = Math.ceil(innerHeight / PIX); gl.viewport(0, 0, cv.width, cv.height); }
   size(); addEventListener("resize", size);
-  let spin = 0, last = performance.now();
+  let spin = 0, clock = 0, last = performance.now();
   (function frame(now) {
     requestAnimationFrame(frame);
     const dt = Math.min(.1, (now - last) / 1000); last = now;
+    if (!reduceMotion) clock += dt;  // motion off freezes the swirl where it is
     spin += dt * spinEnergy * .9;
     spinEnergy *= Math.exp(-dt * 2.2);
     flash *= Math.exp(-dt * 6);
     gl.uniform2f(uRes, cv.width, cv.height);
-    gl.uniform1f(uT, reduceMotion ? 0 : now / 1000);
+    gl.uniform1f(uT, clock);
     gl.uniform1f(uSpin, spin);
     gl.uniform1f(uFlash, flash);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -503,6 +756,7 @@ fetch("version.json").then((r) => r.json()).then((v) => { $("build").textContent
 })();
 
 var Module = {
+  onSerial(line) { if (stateWaiter && line.startsWith("state ")) stateWaiter(line); else console.log(line); },
   locateFile: (path) => `${path}?v=__BUILD__`,  // build.sh stamps the commit so a deploy never mixes cached files
   onRuntimeInitialized() { fw.ready = true; requestAnimationFrame(render); },
 };

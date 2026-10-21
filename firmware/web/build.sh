@@ -15,5 +15,12 @@ em++ -std=c++17 -O2 -Wall -Wno-format-truncation -Wno-missing-field-initializers
 sha=$(git rev-parse --short HEAD 2>/dev/null || echo dev)
 git diff --quiet HEAD -- .. 2>/dev/null || sha="$sha-dev"
 sed "s/__BUILD__/$sha/g" index.html > dist/index.html
-printf '{"sha":"%s","built":"%s"}\n' "$sha" "$(date -u +%FT%TZ)" > dist/version.json
+cp -r manifest.webmanifest sw.js icons dist/
+# version.json: this build + recent commits for the page's "what's new"
+git log -12 --format='%h%x1f%cs%x1f%s' 2>/dev/null | python3 -c '
+import json, sys
+sha, built = sys.argv[1:3]
+changes = [dict(zip(("sha", "date", "subject"), l.rstrip("\n").split("\x1f"))) for l in sys.stdin if l.strip()]
+json.dump({"sha": sha, "built": built, "changes": changes}, open("dist/version.json", "w"), indent=1)
+' "$sha" "$(date -u +%FT%TZ)"
 echo "built $(du -sh dist | cut -f1) in web/dist ($sha)"
