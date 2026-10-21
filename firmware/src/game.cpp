@@ -16,7 +16,7 @@ Settings settings = DEFAULT_SETTINGS;
 
 static Table hist[HIST];
 static int histN = 0;
-static uint32_t lastChangeAt = 0;
+static uint32_t lastChangeAt = 0, batches = 0;
 static bool dirty = false, batchOpen = false, clockDirty = false;
 static uint32_t clockAt = 0, clockRemainder = 0, savedAt = 0;
 static Preferences prefs;
@@ -87,6 +87,7 @@ bool beginChange() {
     }
     hist[histN++] = t;
     batchOpen = true;
+    ++batches;
   }
   lastChangeAt = now;
   dirty = true;
@@ -95,6 +96,7 @@ bool beginChange() {
 
 bool batchActive() { return batchOpen && millis() - lastChangeAt <= BATCH_MS; }
 uint32_t lastChange() { return lastChangeAt; }
+uint32_t batchCount() { return batches; }
 void endBatch() { commitBatch(); lastChangeAt = 0; }
 
 bool undo() {

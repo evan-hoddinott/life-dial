@@ -59,6 +59,7 @@ bool beginChange();
 bool batchActive();
 void endBatch();  // close the current batch so the next change is its own undo step
 uint32_t lastChange();
+uint32_t batchCount();  // bumps whenever a new undo batch starts
 bool undo();
 const Table *peekUndo();  // snapshot that the next undo will restore
 void markDirty();         // persist setup changes without adding undo history

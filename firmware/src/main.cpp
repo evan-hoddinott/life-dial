@@ -161,6 +161,7 @@ static bool pickMode = false;
 static int pickCursor = 1;  // hand slot; commander damage on each unlock
 static int cmdAmount = 1, cmdSrc = -1;
 static int8_t lastCmdSrc[game::MAXP];
+static int lastCmdAmount = 1, lastAttacker = -1;  // a commander usually swings at several players for the same power
 static int swordSeat = -1;
 static uint32_t swordAt = 0;
 static Screen controlsBack = TITLE;
@@ -187,6 +188,14 @@ static uint32_t deathAt = 0;
 static int deathCut = 0;
 static float swirlPhase = 0, swirlBoost = 0;
 static int summaryIndex = -1;
+// Black heart: the player on screen charges damage that hits every living opponent on release.
+static bool burn = false;
+static int burnAmount = 0;
+static int burnSource = -1;
+static uint8_t burnMask = 0;
+static uint32_t burnAt = 0;
+static uint32_t toastSeen = 0, toastAt = 0;  // overview undo shortcut
+static const uint32_t TOAST_MS = 5000;
 static int mapSel = 0;  // CMDR MAP browses on its own cursor, not the overview's
 static int8_t callouts[4];
 static int calloutCount = 0;
@@ -248,12 +257,15 @@ static bool idleFor(uint32_t ms) { return (int32_t)(nowMs() - lastInputAt) > (in
 
 static void go(Screen s) {
   if (screen != s) { game::endBatch(); tipDismissed = false; pickMode = false; }
+  // Modes belong to one visit: the heart is red and MULT is x1 every time a player opens.
+  if (s != PLAYER) { burn = false; burnAmount = 0; }
+  if (s == OVERVIEW) game::settings.multStep = 1;
   screen = s;
   screenAt = nowMs();
   lastInputAt = screenAt;
 }
 
-static uint8_t REMAP_SPARK_GOLD[64], REMAP_STAR_GOLD[64], REMAP_DESAT[64], REMAP_BOLT_RED[64];
+static uint8_t REMAP_SPARK_GOLD[64], REMAP_STAR_GOLD[64], REMAP_DESAT[64], REMAP_BOLT_RED[64], REMAP_BLACK[64];
 
 static void initRemaps() {
   for (int i = 0; i < 64; ++i) REMAP_SPARK_GOLD[i] = REMAP_STAR_GOLD[i] = REMAP_DESAT[i] = i;
@@ -268,7 +280,10 @@ static void initRemaps() {
     uint16_t v = (PALETTE_BE[i] >> 8) | (PALETTE_BE[i] << 8);
     int lum = ((v >> 11) * 2 * 30 + ((v >> 5) & 63) * 59 + (v & 31) * 2 * 11) / 63;  // 0..100
     REMAP_DESAT[i] = grays[min(7, lum * 8 / 101)];
+    static const uint8_t blacks[] = {SHADOW, SHADOW, SHADOW, OUTLINE, OUTLINE, DARK, MID, GRAY};
+    REMAP_BLACK[i] = blacks[min(7, lum * 8 / 101)];
   }
+  REMAP_BLACK[OUTLINE] = LIGHT;  // a pale rim keeps the black heart readable on any chip
 }
 
 // Cached mockup geometry; no trigonometry while drawing seat or menu rings.
@@ -367,6 +382,18 @@ static void resyncAfterUndo() {
   victoryShown = game::alive() <= 1;
   batchSeat = -1;
   batchDelta = 0;
+  burnAt = 0;
+}
+
+static void doUndo() {
+  if (game::undo()) {
+    resyncAfterUndo();
+    audio::sfx(audio::SFX_UNDO);
+    shake(2, 200);
+  } else {
+    audio::sfx(audio::SFX_TOGGLE_OFF);
+  }
+  toastAt = 0;
 }
 
 // Every knob click on a life total goes through here: one click fires the
@@ -420,6 +447,20 @@ static void changeLife(int p, int d, bool sound = true) {
   checkEliminations();
 }
 
+// The black-heart shockwave leaves the source seat and reaches each victim by distance.
+static const float BURN_SPEED = .35f;  // px per ms
+// Milliseconds since the wave reached seat p (negative before it lands), or INT32_MIN if p isn't hit.
+static int32_t burnSince(int p) {
+  if (!burnAt || !(burnMask & (1 << p))) return INT32_MIN;
+  ui::Point a = ui::seatPos(burnSource, t.players), b = ui::seatPos(p, t.players);
+  float d = sqrtf((float)((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y)));
+  return (int32_t)(nowMs() - burnAt) - (int32_t)(d / BURN_SPEED);
+}
+static int burnHitDt(int p) {
+  int32_t dt = screen == OVERVIEW ? burnSince(p) : INT32_MIN;
+  return dt >= 0 && dt < 400 ? dt : -1;
+}
+
 // Seat rings show life on OVERVIEW and names on CMDR_SOURCE.
 static void drawSeats(int highlight, bool names = false, int disabled = -1, bool map = false) {
   uint32_t now = nowMs();
@@ -435,9 +476,12 @@ static void drawSeats(int highlight, bool names = false, int disabled = -1, bool
       }
       pos = ui::offsetSeat(p, t.players, offset);
     }
+    int burnDt = map ? -1 : burnHitDt(p);
+    if (burnDt >= 0) pos = ui::offsetSeat(p, t.players, 3 * expf(-burnDt / 65.0f) * cosf(burnDt * .035f));
     // Dissolve, white flash and knockback need the pixels under the chip; plain chips don't.
     bool effect = screen == OVERVIEW && ((deathActive && p == elimSeat) ||
-                                         (shotStage != SH_NONE && (p == shotVictim || p == shotSource)));
+                                         (shotStage != SH_NONE && (p == shotVictim || p == shotSource)) ||
+                                         (burnDt >= 0 && burnDt < 50));
     uint8_t under[27 * 27];
     if (effect)
     for (int y = 0; y < 27; ++y)
@@ -471,7 +515,7 @@ static void drawSeats(int highlight, bool names = false, int disabled = -1, bool
     if (screen == OVERVIEW || screen == CMDR_SOURCE || screen == CMDR_MAP)
       ui::cracks(pos, r, worst >= 15 ? 1 : worst >= 10 ? 0 : -1);
     int cut = deathActive && p == elimSeat && screen == OVERVIEW ? min(16, (int)((now - deathAt) * 16 / 700)) : 0;
-    bool white = screen == OVERVIEW && shotStage == SH_WHITE && p == shotVictim;
+    bool white = screen == OVERVIEW && ((shotStage == SH_WHITE && p == shotVictim) || (burnDt >= 0 && burnDt < 50));
     if (effect)
     for (int y = 0; y < 27; ++y)
       for (int x = 0; x < 27; ++x) {
@@ -634,6 +678,9 @@ static void screenSetupLife(const Input &in) {
     summaryIndex = -1;
     for (auto &e : embers) e.life = 0;
     memset(lastCmdSrc, -1, sizeof lastCmdSrc);
+    lastCmdAmount = 1;
+    lastAttacker = -1;
+    burnAt = toastAt = 0;
     swordAt = 0;
     batchSeat = -1;
     elimMask = 0;
@@ -759,8 +806,11 @@ static void openPlayer() {
 static void rollLife(uint32_t now) {
   if (now - rollAt <= 30) return;
   rollAt = now;
-  for (int p = 0; p < t.players; ++p)
-    if (shown[p] != t.life[p]) shown[p] += sgn(t.life[p] - shown[p]);
+  for (int p = 0; p < t.players; ++p) {
+    if (shown[p] == t.life[p]) continue;
+    int32_t since = burnSince(p);
+    if (since == INT32_MIN || since >= 0) shown[p] += sgn(t.life[p] - shown[p]);  // a burn lands when its wave does
+  }
 }
 static void lifeJuice(int y) {
   uint32_t now = nowMs();
@@ -776,6 +826,15 @@ static void screenOverview(const Input &raw) {
   if (deathActive) {
     sel = elimSeat;
     if (raw.hold) { go(TMENU); return; }
+    // PRESS or TAP skips the dissolve; turns are ignored so a spin past zero can't skip it.
+    if ((raw.press || raw.tap) && (int32_t)(now - deathAt) < 950) deathAt = now - 950;
+  }
+  // Undo shortcut: for a few seconds after any new batch, a rewind chip replaces the seat label.
+  if (game::batchCount() != toastSeen) { toastSeen = game::batchCount(); toastAt = now; }
+  bool toast = toastAt && now - toastAt < TOAST_MS && !deathActive && game::peekUndo();
+  if (toast && in.tap && (in.tx - 60) * (in.tx - 60) + (in.ty - 31) * (in.ty - 31) <= 10 * 10) {
+    doUndo();
+    return;
   }
   bool danger = false;
   for (int p = 0; p < t.players; ++p) danger |= !game::dead(p) && t.life[p] <= 5;
@@ -793,6 +852,23 @@ static void screenOverview(const Input &raw) {
   if (in.hold) { go(TMENU); return; }
   rollLife(now);
   bgSeat(sel);
+  if (burnAt) {
+    uint32_t dt = now - burnAt;
+    if (dt > 800) burnAt = 0;
+    // Two expanding rings (bright front, dim wake) clipped inside the bezel, under the seats.
+    ui::Point c = ui::seatPos(burnSource, t.players);
+    float r = dt * BURN_SPEED;
+    for (int k = 0; k < 2 && burnAt && r < 110; ++k) {
+      float rr = r - k * 4;
+      if (rr <= 1) continue;
+      int steps = (int)(rr * 6.3f);
+      for (int i = 0; i < steps; ++i) {
+        float a = i * 6.2832f / steps;
+        int x = c.x + (int)lroundf(cosf(a) * rr), y = c.y + (int)lroundf(sinf(a) * rr);
+        if ((x - 60) * (x - 60) + (y - 60) * (y - 60) < 54 * 54 && (k == 0 || (x + y) & 1)) px(x, y, k ? MID : CREAM);
+      }
+    }
+  }
   if (shotStage == SH_FLIGHT || shotStage == SH_STOP) {
     float t0 = shotStage == SH_STOP ? 1 : constrain((now - shotAt) / 220.0f, 0.0f, 1.0f);
     float progress = t0 * t0;
@@ -807,7 +883,11 @@ static void screenOverview(const Input &raw) {
     fillCircle(p.x, p.y, 6, CREAM);
   }
   drawEmbers();
-  seatLabel(sel, 60, 30);
+  if (toast) {
+    // Blinks for its last second so its disappearance is never a surprise.
+    uint32_t left = TOAST_MS - (now - toastAt);
+    if (left > 1000 || (now / 120) % 2) ui::chipIcon({60, 31}, 8, ICON_REWIND, false, nullptr, 0, now, 0);
+  } else seatLabel(sel, 60, 30);
   int y = 43 + popLift(now - popAt, 3);
   lifeJuice(y);
   const uint8_t *rm = game::dead(sel) ? REMAP_GRAY : t.life[sel] <= 5 ? REMAP_RED : nullptr;
@@ -831,13 +911,59 @@ static void toggleHolder(int8_t &holder) {
   }
   ringMovedAt = nowMs();
 }
+static void setBurn(bool on) {
+  burn = on;
+  burnAmount = 0;
+  streak = 0;
+  ringMovedAt = popAt = nowMs();
+  popDir = -1;
+  audio::sfx(on ? audio::SFX_TOGGLE_ON : audio::SFX_TOGGLE_OFF);
+  if (on) shake(2, 180);
+}
+// Releasing the black heart hits every living opponent at once: one undo step, one shockwave.
+static void releaseBurn() {
+  int amount = burnAmount;
+  burn = false;
+  burnAmount = 0;
+  burnMask = 0;
+  if (amount > 0) {
+    game::endBatch();
+    game::beginChange();
+    for (int p = 0; p < t.players; ++p) {
+      if (p == sel || game::dead(p)) continue;
+      shown[p] = t.life[p];  // the overview rolls each total down as the wave lands
+      t.life[p] = max(-32768, (int)t.life[p] - amount);
+      burnMask |= 1 << p;
+    }
+    game::endBatch();
+  }
+  if (burnMask) {
+    burnSource = sel;
+    burnAt = nowMs();
+    batchSeat = -1;
+    batchDelta = 0;
+    swirlBoost = 1;
+    seatPopAt[sel] = burnAt;
+    shake(min(8.0f, 2 + amount * .4f), amount >= 7 ? 550 : 300);
+    audio::sfx(amount >= 7 ? audio::SFX_BIG_HIT : audio::SFX_STEP_DOWN, amount);
+    if (amount >= 7) queueCallout(CALLOUT_OUCH);
+  }
+  go(OVERVIEW);
+  checkEliminations();
+}
 // Touch and PICK presses use exactly the same hand actions.
 static void activateHand(int slot) {
   switch (slot) {
-    case 0: game::endBatch(); focus = -1; pickMode = false; ringMovedAt = nowMs(); break;
+    case 0:
+      game::endBatch();
+      if (focus == -1) setBurn(!burn);  // the heart is already focused: flip red <-> black
+      focus = -1;
+      pickMode = false;
+      ringMovedAt = nowMs();
+      break;
     case 1:
-      cmdAmount = 1;
-      cmdSrc = lastCmdSrc[sel];
+      cmdAmount = lastCmdAmount;
+      cmdSrc = lastAttacker >= 0 && lastAttacker != sel && lastAttacker < t.players ? lastAttacker : lastCmdSrc[sel];
       if (cmdSrc < 0 || cmdSrc == sel || cmdSrc >= t.players) cmdSrc = (sel + 1) % t.players;
       go(CMDR_AMOUNT);
       break;
@@ -846,7 +972,6 @@ static void activateHand(int slot) {
     case 4:
       game::endBatch();
       game::settings.multStep = game::settings.multStep == 1 ? 5 : game::settings.multStep == 5 ? 10 : 1;
-      game::saveSettings();
       ringMovedAt = nowMs();
       audio::sfx(audio::SFX_TOGGLE_ON);
       break;
@@ -859,6 +984,14 @@ static void screenPlayer(const Input &raw) {
   Input in = tipInput(TIP_PLAYER, raw) ? Input{} : raw;
   audio::setMood(t.life[sel] <= 5 ? 1 : 0);
   if (in.turn || in.tap || in.press || in.hold) lastInputAt = now;
+  if (burn && !pickMode && (in.press || (!tipVisible(TIP_PLAYER) && idleFor(6000)))) {
+    releaseBurn();
+    return;
+  }
+  if (burn && in.hold) {  // HOLD backs out of the black heart before it backs out of anything else
+    setBurn(false);
+    in.hold = false;
+  }
   if (in.hold || (!tipVisible(TIP_PLAYER) && idleFor(6000))) {
     game::endBatch();
     if (pickMode) {
@@ -886,7 +1019,18 @@ static void screenPlayer(const Input &raw) {
       audio::sfx(audio::SFX_MOVE);
     } else {
       int delta = in.turn * game::settings.multStep;
-      if (focus < 0) changeLife(sel, constrain((int)t.life[sel] + delta, -32768, 32767) - t.life[sel]);
+      if (burn) {
+        int nv = constrain(burnAmount + delta, 0, 99);
+        if (nv != burnAmount) {
+          if (sgn(delta) != streakDir) streak = 0;
+          streakDir = sgn(delta);
+          burnAmount = nv;
+          popAt = now;
+          popDir = -1;
+          audio::sfx(delta > 0 ? audio::SFX_STEP_UP : audio::SFX_STEP_DOWN, streak++);
+          if (delta > 0) shake(1 + nv * .12f, 150);
+        }
+      } else if (focus < 0) changeLife(sel, constrain((int)t.life[sel] + delta, -32768, 32767) - t.life[sel]);
       else {
         uint8_t &v = t.ctr[focus][sel];
         int nv = constrain((int)v + delta, 0, 99);
@@ -913,25 +1057,33 @@ static void screenPlayer(const Input &raw) {
       if (screen != PLAYER) return;
     }
   }
-  bgSeat(sel);
+  static const uint8_t STEPS_BURN[6] = {SHADOW, SHADOW, OUTLINE, OUTLINE, DARK, 29};
+  if (burn) levels(SWIRL_LV[swirlFrame()], STEPS_BURN, seatRamp(sel)[1]);
+  else bgSeat(sel);
   if (focus < 0) seatLabel(sel, 60, 11);
   else {
     icon(COUNTER_ICONS[focus], 45, 7);
     seatLabel(sel, 69, 11);
   }
-  int v = focus < 0 ? t.life[sel] : t.ctr[focus][sel];
-  int y = 22 + (pickMode ? 0 : popLift(now - popAt, 3));
-  if (focus < 0 && !pickMode) lifeJuice(y);
+  int v = burn ? burnAmount : focus < 0 ? t.life[sel] : t.ctr[focus][sel];
+  int y = 22 + (pickMode ? 0 : popLift(now - popAt, burn ? 2 + min(4, burnAmount / 3) : 3));
+  if (focus < 0 && !pickMode && !burn) lifeJuice(y);
   const uint8_t *rm = focus == game::POISON ? REMAP_GREEN : nullptr;
-  ui::number(v, y, pickMode ? REMAP_DESAT : flashRemap(rm), 55);
+  ui::number(v, y, pickMode ? REMAP_DESAT : burn ? nullptr : flashRemap(rm), 55);
   if (!pickMode) ui::chevrons(v, y, 55);
   if (pickMode) ui::hint("TURN", "PICK", 60);
-  else if (focus < 0 && batchSeat == sel && game::batchActive() && batchDelta) {
+  else if (burn) {
+    // "EACH OPP" and the MULT chip share the line under the number.
+    int tw = textWidth("EACH OPP"), cw = multVisible() ? textWidth(game::settings.multStep == 10 ? "X10" : "X5") + 7 : 0;
+    int x = 60 - (tw + cw) / 2;
+    text("EACH OPP", x, 61, 1, REMAP_GRAY);
+    if (cw) drawMultChip(x + tw + 3, 61);
+  } else if (focus < 0 && batchSeat == sel && game::batchActive() && batchDelta) {
     char delta[12];
     snprintf(delta, sizeof delta, "%+d", batchDelta);
     textC(delta, multVisible() ? 44 : 60, 61, 1, batchDelta < 0 ? REMAP_RED : REMAP_GREEN);
   }
-  if (multVisible()) {
+  if (multVisible() && !(burn && !pickMode)) {
     if (pickMode) {
       char label[6];
       snprintf(label, sizeof label, "X%d", game::settings.multStep);
@@ -940,7 +1092,7 @@ static void screenPlayer(const Input &raw) {
   }
   const int icons[] = {ICON_LIFE, ICON_CMD_DAMAGE, ICON_POISON, ICON_BACK, -1, ICON_MONARCH, ICON_MORE};
   for (int i = 0; i < 7; ++i) {
-    const uint8_t *remap = i == 5 && t.monarch != sel ? REMAP_DESAT : nullptr;
+    const uint8_t *remap = i == 5 && t.monarch != sel ? REMAP_DESAT : i == 0 && burn ? REMAP_BLACK : nullptr;
     bool chosen = i == (pickMode ? pickCursor : focusedChip());
     ui::Point p = ui::handPos(i, chosen);
     if (i == 4) ui::multChip(p, game::settings.multStep, chosen, pickMode, ringMovedAt);
@@ -1052,6 +1204,8 @@ static void dealCommander() {
   shotSource = cmdSrc;
   shotVictim = sel;
   shotAmount = cmdAmount;
+  lastCmdAmount = cmdAmount;
+  lastAttacker = cmdSrc;
   shotApplied = false;
   shotStage = SH_MUZZLE;
   shotAt = nowMs();
@@ -1128,13 +1282,7 @@ static void screenTMenu(const Input &in) {
         audio::sfx(audio::SFX_TOGGLE_ON);
         break;
       case T_UNDO:
-        if (game::undo()) {
-          resyncAfterUndo();
-          audio::sfx(audio::SFX_UNDO);
-          shake(2, 200);
-        } else {
-          audio::sfx(audio::SFX_TOGGLE_OFF);
-        }
+        doUndo();
         go(OVERVIEW);
         return;
       case T_MAP: mapSel = sel; go(CMDR_MAP); return;
@@ -1664,6 +1812,7 @@ void setup() {
   ui::init();
   initRemaps();
   game::load();
+  game::settings.multStep = 1;
   for (int p = 0; p < game::MAXP; ++p) shown[p] = t.life[p];
   for (int p = 0; p < t.players; ++p)
     if (game::dead(p)) elimMask |= 1 << p;
@@ -1705,12 +1854,14 @@ static void drawScreen(const Input &in) {
   }
 }
 
+static bool dimmed = false;  // see autoDim
+
 static void reportSerial(const Input &in) {
   if (in.dump) dumpFramebuffer();
   if (in.state)
     Serial.printf("state screen=%s players=%d sel=%d cursor=%d focus=%s cmdr_amount=%d cmdr_source=%d "
                   "turn=%d round=%d life=%d,%d,%d,%d,%d,%d,%d,%d poison=%d monarch=%d alive=%d fps=%.1f "
-                  "hints=%d tipsSeen=%d tipDismissed=%d pick=%d pick_cursor=%d mult=%d callout=%d summary=%d shot=%d dying=%d dice_total=%d die_sides=%d die_count=%d\n",
+                  "hints=%d tipsSeen=%d tipDismissed=%d pick=%d pick_cursor=%d mult=%d callout=%d summary=%d shot=%d dying=%d dice_total=%d die_sides=%d die_count=%d burn=%d burn_amount=%d toast=%d dim=%d\n",
                   SCREEN_NAMES[screen], t.players, sel, sel,
                   focus < 0 ? "life" : focus == game::POISON ? "poison" : focus == game::ENERGY ? "energy" :
                   focus == game::EXPERIENCE ? "experience" : "rad", cmdAmount, cmdSrc,
@@ -1718,7 +1869,8 @@ static void reportSerial(const Input &in) {
                   t.life[6], t.life[7], t.ctr[game::POISON][sel], t.monarch, game::alive(), fps,
                   game::settings.hints, game::settings.tipsSeen, tipDismissed, pickMode, pickCursor, game::settings.multStep,
                   calloutCount && calloutStarted && (screen == OVERVIEW || screen == PLAYER || screen == DICE) ? callouts[0] : -1, screen == SUMMARY ? summaryIndex : -1,
-                  (int)shotStage, deathActive ? elimSeat : -1, diceShownTotal, DIE_SIDES[dieIdx], dieCount);
+                  (int)shotStage, deathActive ? elimSeat : -1, diceShownTotal, DIE_SIDES[dieIdx], dieCount,
+                  burn, burnAmount, toastAt && nowMs() - toastAt < TOAST_MS ? 1 : 0, dimmed);
 }
 static void countFrame(uint32_t wall) {
   if (++fpsFrames == 60) {
@@ -1728,9 +1880,27 @@ static void countFrame(uint32_t wall) {
   }
 }
 
+// Dim the backlight after a long idle; the input that wakes it does nothing else.
+static const uint32_t DIM_MS = 5 * 60 * 1000;
+static uint32_t wokeAt = 0;
+static void autoDim(Input &in, uint32_t wall) {
+  if (action(in)) {
+    wokeAt = wall;
+    if (dimmed) {
+      dimmed = false;
+      M5Dial.Display.setBrightness(BRIGHTNESS[game::settings.brightness & 3]);
+      in = Input{.dump = in.dump, .state = in.state};
+    }
+  } else if (!dimmed && wall - wokeAt > DIM_MS) {
+    dimmed = true;
+    M5Dial.Display.setBrightness(12);
+  }
+}
+
 void loop() {
   Input in = pollInput();
   uint32_t wall = millis(), dt = wall - frameWallAt;
+  autoDim(in, wall);
   frameWallAt = wall;
   audio::update();
   if (shotStage == SH_STOP) {
