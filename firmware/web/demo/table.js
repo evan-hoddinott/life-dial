@@ -60,7 +60,7 @@ export class Table {
     });
     this.libs = seats.map(() => this.cardEl({ back: true }));
     this.libN = seats.map(() => { const n = el("div", "pile-n"); this.layer.append(n); return n; });
-    this.pools = seats.map(() => { const n = el("div", "pile-n"); n.style.fontSize = "15px"; n.style.color = "#ffd24a"; this.layer.append(n); return n; });
+    this.pools = seats.map(() => { const n = el("div", "pile-n pool"); n.style.color = "#ffd24a"; this.layer.append(n); return n; });
     this.crown = pixelCrown();
     this.crown.style.opacity = 0;
     this.fx.append(this.crown);
@@ -87,14 +87,15 @@ export class Table {
     this.phone = W <= 820;
     let S;
     // Phones: a 2x2 grid of zones between the caption and the Dial.
-    const hud = this.root.querySelector(".hud.top")?.getBoundingClientRect();
-    this.top = (hud && hud.height ? hud.bottom : 64) + 10;
+    const hud = this.root.querySelector(".hud.top");
+    // Offset geometry excludes the intro slide, so nameplates stay below the HUD.
+    this.top = (hud?.offsetHeight ? hud.offsetTop + hud.offsetHeight : 64) + 24;
     if (this.phone) {
       const cellW = (W - 24) / 2, cellH = (d.top - 10 - this.top) / 2;
-      S = Math.max(1, Math.min(2.5, Math.floor(Math.min(cellW / (16 * 5), cellH / (22 * 3.3)) * 2) / 2));
+      S = Math.max(1, Math.min(2, Math.floor(Math.min(cellW / (16 * 5), cellH / (22 * 3.3)))));
     } else {
       const zoneW = (W - 2 * R * 0.94) / 2 - 24, zoneH = H / 2 - 16;
-      S = Math.max(1.5, Math.min(4, Math.floor(Math.min(zoneW / (16 * 9.5), zoneH / (22 * 4.1)) * 2) / 2));
+      S = Math.max(1, Math.min(4, Math.floor(Math.min(zoneW / (16 * 9.5), zoneH / (22 * 4.1)))));
     }
     this.S = S;
     this.cw = 16 * S;
@@ -103,6 +104,8 @@ export class Table {
     this.root.classList.toggle("small", S < 3);
     this.geo = { W, H, cx, cy, R, d };
     this.zones = this.seats.map((_, i) => this.zoneBox(i));
+    if (!this.zoomEl.hidden) this.fitZoom(this.zoomEl);
+    if (this.hovered) this.hover(this.hovered);
   }
   // Seat i sits at -45 + 90i degrees on the Dial: 0 top-right, 1 bottom-right, 2 bottom-left, 3 top-left.
   zoneBox(i) {
@@ -115,7 +118,7 @@ export class Table {
       return { i, sx, sy, x0, x1, y0, y1, inner: sx > 0 ? x0 : x1, outer: sx > 0 ? x1 : x0, edge: sy < 0 ? y0 : y1, phone: true };
     }
     const inner = cx + sx * (R * 0.94 + 18), outer = sx > 0 ? W - 14 : 14;
-    const y0 = sy < 0 ? 12 : cy + 8, y1 = sy < 0 ? cy - 8 : H - 12;
+    const y0 = sy < 0 ? 12 : cy + 8, y1 = sy < 0 ? cy - 8 : H - 72;
     return { i, sx, sy, x0: Math.min(inner, outer), x1: Math.max(inner, outer), y0, y1, inner, outer, edge: sy < 0 ? y0 : y1 };
   }
   rowY(z, row) {  // row 0 = outermost (hand, plate), 1 = nonlands, 2 = lands
@@ -134,7 +137,8 @@ export class Table {
   }
   plateXY(i) {
     const z = this.zones[i];
-    const pw = z.phone ? 70 : 168;
+    if (z.phone) return { x: Math.round((z.x0 + z.x1) / 2), y: this.rowY(z, 0) };
+    const pw = 168;
     return { x: z.inner + z.sx * pw / 2, y: this.rowY(z, 0) };
   }
   // Where a glove waits: beside its plate, toward the Dial.
@@ -173,11 +177,11 @@ export class Table {
     this.hovered = o;
     if (!o || !o.el?.isConnected) { this.hoverEl.hidden = true; this.onHover?.(false); return; }
     this.fillZoom(this.hoverEl, o.name, o.pt);
-    const r = o.el.getBoundingClientRect(), w = this.S * 62, h = w * 1.4;
-    const x = r.right + 12 + w < innerWidth ? r.right + 12 : r.left - 12 - w;
-    this.hoverEl.style.left = `${Math.max(6, x)}px`;
-    this.hoverEl.style.top = `${Math.max(6, Math.min(innerHeight - h - 6, r.top + r.height / 2 - h / 2))}px`;
     this.hoverEl.hidden = false;
+    const r = o.el.getBoundingClientRect(), w = this.hoverEl.offsetWidth, h = this.hoverEl.offsetHeight;
+    const x = r.right + 12 + w < innerWidth ? r.right + 12 : r.left - 12 - w;
+    this.hoverEl.style.left = `${Math.round(Math.max(6, Math.min(innerWidth - w - 6, x)))}px`;
+    this.hoverEl.style.top = `${Math.round(Math.max(6, Math.min(innerHeight - h - 6, r.top + r.height / 2 - h / 2)))}px`;
     this.onHover?.(true);
   }
   fillZoom(z, name, pt) {
@@ -185,6 +189,9 @@ export class Table {
     z.className = `${z.classList.contains("hover") ? "zoom hover" : "zoom"} c-${frameColor(c)}`;
     const f = FRAME_VARS[frameColor(c)];
     z.style.setProperty("--f1", f[0]); z.style.setProperty("--f2", f[1]); z.style.setProperty("--f3", f[2]);
+    z.style.setProperty("--pixel-frame", pixelFrame(f[1], "#1a1426"));
+    z.style.setProperty("--inner-frame", pixelFrame(f[2], f[0]));
+    z.style.setProperty("--oracle-frame", pixelFrame("#f4f0e6", f[0]));
     const cost = parseCost(c.cost);
     const pips = (cost.generic ? `<i>${cost.generic}</i>` : "") + cost.colored.map((p) => `<b class="p-${p}"></b>`).join("");
     const ptText = pt ? `${pt[0]}/${pt[1]}` : c.power != null ? `${c.power}/${c.toughness}` : "";
@@ -194,6 +201,23 @@ export class Table {
     z.querySelector(".za").append(this.zoomArt(c.name));
     z.querySelector(".zt").textContent = c.type;
     z.querySelector(".ztext").textContent = c.oracle.replace(/\s*\([^)]*\)/g, "");  // reminder text off, like Arena
+    this.fitZoom(z);
+  }
+  // The art row never participates in text fitting. Only whole art-pixel scales,
+  // and whole font-grid steps, are allowed; long rules make the card taller.
+  fitZoom(z) {
+    const artScale = Math.max(1, Math.floor((Math.min(this.phone ? 246 : 294, innerWidth - 24) - 30) / 24));
+    z.style.setProperty("--art-scale", artScale);
+    z.style.width = `${24 * artScale + 30}px`;
+    z.style.setProperty("--oracle-size", "16px");
+    const hidden = z.hidden;
+    z.hidden = false;
+    if (z.offsetHeight > innerHeight - 24) z.style.setProperty("--oracle-size", "8px");
+    if (!z.classList.contains("hover")) {
+      z.style.left = `${Math.round((innerWidth - z.offsetWidth) / 2)}px`;
+      z.style.top = `${Math.max(12, Math.round((innerHeight - z.offsetHeight) / 2))}px`;
+    }
+    z.hidden = hidden;
   }
   // The card's art at 24x16, cut from the atlas onto a canvas the CSS scales up crisply.
   zoomArt(name) {
@@ -293,7 +317,7 @@ export class Table {
     const b = e.querySelector(".badge-n");
     b.hidden = !tax;
     b.textContent = `+${tax}`;
-    e.style.transform = `translate(${x}px, ${y}px)`;
+    e.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
     e.classList.toggle("filled", !label);  // the commander is home: the slot only carries its tax badge, on top
     e.style.zIndex = label ? 1 : 11;
   }
@@ -361,23 +385,26 @@ export class Table {
     // piles and plates
     snap.seats.forEach((s, i) => {
       const lib = this.pileXY[i].lib;
-      this.libs[i].style.transform = `translate(${lib.x}px, ${lib.y}px) scale(.9)`;
+      this.libs[i].style.transform = `translate(${Math.round(lib.x)}px, ${Math.round(lib.y)}px)`;
       this.libs[i].style.zIndex = 3;
       this.libs[i].style.opacity = s.lost ? 0.3 : 1;
       this.libN[i].textContent = s.library;
-      this.libN[i].style.transform = `translate(${lib.x}px, ${lib.y + this.zones[i].sy * this.ch * 0.62 * -1}px) translate(-50%, -50%)`;
-      this.libN[i].style.left = this.libN[i].style.top = 0;
-      const pool = s.pool !== "empty" ? `POOL ${s.pool}` : "";
+      centerAt(this.libN[i], lib.x, lib.y - this.zones[i].sy * this.ch * 0.62);
+      const pool = s.pool !== "empty" ? `POOL ${s.pool.replace(/([WUBRGC])\1+/g, (run, mana) => `${run.length}${mana}`)}` : "";
       const pp = this.plateXY(i);
       this.pools[i].textContent = pool;
-      this.pools[i].style.transform = `translate(${pp.x}px, ${pp.y - this.zones[i].sy * (this.phone ? 22 : 50)}px) translate(-50%, -50%)`;
-      this.pools[i].style.left = this.pools[i].style.top = 0;
+      centerAt(this.pools[i], pp.x, pp.y - this.zones[i].sy * (this.phone ? 22 : 50));
       const p = this.plateXY(i), pl = this.plates[i];
-      pl.style.left = `${p.x}px`;
-      pl.style.top = `${p.y}px`;
       pl.classList.toggle("turn", snap.active === i && !s.lost && snap.winner < 0);
       pl.classList.toggle("out", s.lost);
       pl.classList.toggle("win", snap.winner === i);
+      pl.style.setProperty("--pixel-frame", pixelFrame("#1a1426", pl.classList.contains("turn") || pl.classList.contains("win") ? "#ffd24a" : seatColor(i, 1)));
+      centerAt(pl, p.x, p.y);
+      for (const line of pl.querySelectorAll(".pc, .pp")) {
+        const range = document.createRange();
+        range.selectNodeContents(line);
+        line.style.textIndent = `${Math.max(0, Math.floor((line.clientWidth - range.getBoundingClientRect().width) / 2))}px`;
+      }
     });
     this.moveCrown(snap.monarch);
     return spawned;
@@ -514,18 +541,20 @@ export class Table {
         const k = this.still ? 1 : 0.22;
         o.x += (o.tx - o.x) * k; o.y += (o.ty - o.y) * k; o.r += (o.tr - o.r) * k; o.s += (o.ts - o.s) * k;
       }
-      // Balatro idle sway, out of phase per card
-      const ph = (o.el.dataset.ph ??= Math.random() * 6.28);
-      const sway = this.still ? 0 : Math.sin(now / 900 + +ph) * 0.02;
-      const bob = this.still ? 0 : Math.sin(now / 700 + +ph * 1.7) * this.S * 0.25;
+      // Move the original atlas on whole pixels. Quarter turns preserve the
+      // tapped state without resampling the art or its DOM text overlays.
+      const bob = this.still ? 0 : Math.round(Math.sin(now / 700) * this.S);
       const lunge = o.lunge ? o.lunge(now) : null;
-      const x = o.x + (lunge?.x || 0), y = o.y + bob + (lunge?.y || 0), sc = o.s * (o.pop ? o.pop(now) : 1);
-      o.el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) rotate(${(o.r + sway + (lunge?.r || 0)).toFixed(3)}rad) scale(${sc.toFixed(3)}) scaleX(${flip.toFixed(3)})`;
+      const x = Math.round(o.x + (lunge?.x || 0)), y = Math.round(o.y + bob + (lunge?.y || 0));
+      const quarter = Math.round(o.r / (Math.PI / 2));
+      o.el.classList.toggle("pulse", Boolean(o.pop && o.pop(now) > 1.05));
+      o.el.style.visibility = o.s < 0.1 || flip < 0.25 ? "hidden" : "";
+      o.el.style.transform = `translate(${x}px, ${y}px) rotate(${quarter * 90}deg)`;
     }
     if (this.crownAt) {
       const c = this.crownAt, t = c.dur ? Math.min(1, (now - c.t0) / c.dur) : 1, e = easeOutBack(t);
-      const x = lerp(c.x0, c.x1, e), y = lerp(c.y0, c.y1, e) - Math.sin(t * Math.PI) * 60 + Math.sin(now / 400) * 2;
-      this.crown.style.transform = `translate(${x}px, ${y}px) rotate(${Math.sin(now / 600) * 0.12}rad)`;
+      const x = lerp(c.x0, c.x1, e), y = lerp(c.y0, c.y1, e) - Math.sin(t * Math.PI) * 60 + (this.still ? 0 : Math.sin(now / 400) * 2);
+      this.crown.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
     }
   }
 
@@ -538,11 +567,13 @@ export class Table {
   sticker(at, text, color = "var(--red)", rot) {
     const s = el("div", "sticker");
     s.textContent = text;
-    s.style.left = `${at.x}px`; s.style.top = `${at.y}px`;
-    s.style.setProperty("--bg", color);
-    s.style.setProperty("--rot", `${rot ?? (Math.random() * 14 - 7)}deg`);
     if (this.speed > 1) s.style.animationDuration = `${1 / this.speed}s`;
+    // Let CSS resolve var() fallbacks before baking the coloured raster frame.
+    s.style.color = color;
     this.fx.append(s);
+    s.style.setProperty("--pixel-frame", pixelFrame(getComputedStyle(s).color, "#1a1426"));
+    s.style.color = "";
+    centerAt(s, at.x, at.y);
     setTimeout(() => s.remove(), this.still ? 400 : 1000 / this.speed + 50);
   }
   flyNumber(from, to, text, kind = "dmg", ms = 650) {
@@ -550,12 +581,14 @@ export class Table {
     f.textContent = text;
     this.fx.append(f);
     const mid = { x: (from.x + to.x) / 2, y: Math.min(from.y, to.y) - 60 };
-    const anim = f.animate([
-      { transform: `translate(${from.x}px, ${from.y}px) translate(-50%, -50%) scale(.6)`, opacity: 0 },
-      { transform: `translate(${mid.x}px, ${mid.y}px) translate(-50%, -50%) scale(1.3)`, opacity: 1, offset: 0.45 },
-      { transform: `translate(${to.x}px, ${to.y}px) translate(-50%, -50%) scale(1)`, opacity: 1, offset: 0.85 },
-      { transform: `translate(${to.x}px, ${to.y - 20}px) translate(-50%, -50%) scale(.9)`, opacity: 0 },
-    ], { duration: this.ms(ms) || 1, easing: "ease-out" });
+    const transform = (p) => `translate(${Math.round(p.x - f.offsetWidth / 2)}px, ${Math.round(p.y - f.offsetHeight / 2)}px)`;
+    const frames = Array.from({ length: 13 }, (_, k) => {
+      const t = k / 12, u = 1 - t;
+      return { transform: transform({ x: u * u * from.x + 2 * u * t * mid.x + t * t * to.x,
+        y: u * u * from.y + 2 * u * t * mid.y + t * t * to.y }), opacity: k === 0 || k === 12 ? 0 : 1,
+        offset: t, easing: "steps(1, end)" };
+    });
+    const anim = f.animate(frames, { duration: this.ms(ms) || 1 });
     anim.onfinish = () => f.remove();
   }
   puff(at, n = 6) {
@@ -563,9 +596,9 @@ export class Table {
     for (let k = 0; k < n; ++k) {
       const p = el("div", "puff");
       const a = (k / n) * 6.28 + Math.random();
-      p.style.transform = `translate(${at.x}px, ${at.y}px)`;
-      p.style.setProperty("--dx", `${Math.cos(a) * 26}px`);
-      p.style.setProperty("--dy", `${Math.sin(a) * 18 - 10}px`);
+      p.style.transform = `translate(${Math.round(at.x)}px, ${Math.round(at.y)}px)`;
+      p.style.setProperty("--dx", `${Math.round(Math.cos(a) * 26 / 6) * 6}px`);
+      p.style.setProperty("--dy", `${Math.round((Math.sin(a) * 18 - 10) / 6) * 6}px`);
       this.fx.append(p);
       setTimeout(() => p.remove(), 520);
     }
@@ -598,7 +631,10 @@ export class Table {
   }
   drawArrows(now) {
     const S = this.S, c = this.pctx, W = Math.ceil(innerWidth / S), H = Math.ceil(innerHeight / S);
-    if (this.pix.width !== W || this.pix.height !== H) { this.pix.width = W; this.pix.height = H; }
+    if (this.pix.width !== W || this.pix.height !== H) {
+      this.pix.width = W; this.pix.height = H;
+      this.pix.style.width = `${W * S}px`; this.pix.style.height = `${H * S}px`;
+    }
     this.arrows = this.arrows.filter((a) => now - a.t0 < a.dur);
     if (!this.arrows.length && !this.pixDirty) return;
     c.clearRect(0, 0, W, H);
@@ -645,6 +681,25 @@ export class Table {
 
 // ---------------------------------------------------------------- helpers
 function el(tag, cls) { const e = document.createElement(tag); if (cls) e.className = cls; return e; }
+function centerAt(e, x, y) {
+  e.style.left = `${Math.round(x - e.offsetWidth / 2)}px`;
+  e.style.top = `${Math.round(y - e.offsetHeight / 2)}px`;
+}
+// Same 9-slice raster geometry as the page frame; palette variants are cached.
+const pixelFrames = new Map();
+function pixelFrame(fill, edge) {
+  const key = `${fill}/${edge}`;
+  if (pixelFrames.has(key)) return pixelFrames.get(key);
+  const cv = document.createElement("canvas");
+  cv.width = cv.height = 9;
+  const ctx = cv.getContext("2d");
+  const outer = [2, 1, 0, 0, 0, 0, 0, 1, 2], inner = [0, 3, 2, 1, 1, 1, 2, 3, 0];
+  outer.forEach((x, y) => { ctx.fillStyle = edge; ctx.fillRect(x, y, 9 - x * 2, 1); });
+  inner.forEach((x, y) => { if (y && y < 8) { ctx.fillStyle = fill; ctx.fillRect(x, y, 9 - x * 2, 1); } });
+  const url = `url("${cv.toDataURL()}")`;
+  pixelFrames.set(key, url);
+  return url;
+}
 // The monarch's crown, 17x13 art pixels.
 function pixelCrown() {
   const cv = el("canvas", "crown"), c = cv.getContext("2d");

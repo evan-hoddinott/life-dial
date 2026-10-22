@@ -213,7 +213,7 @@ export class Demo {
     top.innerHTML = `<div class="round"></div><div class="caption" aria-live="polite"></div><div class="log" aria-live="off"></div>`;
     const ctl = document.createElement("div");
     ctl.className = "hud ctl";
-    ctl.innerHTML = `<button class="chip act" data-k="pause">PAUSE</button><button class="chip act" data-k="speed">x1</button><button class="chip" data-k="exit" style="background:var(--red);box-shadow:0 3px 0 var(--red-dk);color:var(--cream)">EXIT</button>`;
+    ctl.innerHTML = `<button class="chip act" data-k="pause">PAUSE</button><button class="chip act" data-k="speed">x1</button><button class="chip exit" data-k="exit">EXIT</button>`;
     const credit = document.createElement("div");
     credit.className = "hud credit";
     credit.textContent = "Life Dial is unofficial Fan Content permitted under the Fan Content Policy. Not approved/endorsed by Wizards. " +

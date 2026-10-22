@@ -362,8 +362,15 @@ export class Gloves {
   hooks(i) {
     const g = this.g[i];
     let release = null;
+    // Done with the Dial for now (the Dial is animating, or the driver is waiting on it): go
+    // home rather than hover there. The next input brings the hand back.
+    const idle = (ms) => {
+      clearTimeout(g.idle);
+      g.idle = setTimeout(() => { if (g.out && !g.anim && !release) this.swoopOut(i); }, this.ms(ms));
+    };
     return {
       reach: async (input) => {
+        clearTimeout(g.idle);
         if (!g.out) await this.swoopIn(i);
         g.gesture++;
         const sc = this.big();
@@ -404,8 +411,13 @@ export class Gloves {
         if (release) { await release(); release = null; }
         if (input?.kind === "tap") this.setPose(g, "point", { at: 3 });
         else if (input?.kind === "press" || input?.kind === "hold") this.setPose(g, "press", { at: 3 });  // the rebound
+        idle(600);
       },
-      wait: async ({ ms }) => { await sleep(ms); },
+      wait: async ({ ms }) => {
+        clearTimeout(g.idle);
+        if (g.out) this.swoopOut(i);
+        await sleep(ms);
+      },
     };
   }
   gripPoint(theta, sc) {
