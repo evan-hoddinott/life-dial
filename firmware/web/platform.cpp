@@ -3,6 +3,7 @@
 #include <emscripten.h>
 #include "esp.h"
 #include "encoder.h"
+#include "game.h"
 
 void setup();
 void loop();
@@ -46,6 +47,20 @@ EMSCRIPTEN_KEEPALIVE void web_serial(const char *line) {  // same commands as th
   Serial.input += line;
   Serial.input += '\n';
 }
+// Re-run setup(): reloads the table and settings from localStorage and returns to the title.
+// The demo uses it to swap the visitor's game out before it plays and back in after.
+EMSCRIPTEN_KEEPALIVE void web_reboot() {
+  web::detents = 0;
+  web::button = web::buttonReleased = web::touching = web::touchReleased = false;
+  // game::load() keeps the settings in memory when none are saved; a visitor with none gets the defaults.
+  game::Settings saved;
+  if (web_prefs_get("settings", &saved, sizeof saved) != (int)sizeof saved) {
+    game::resetSettings();
+    EM_ASM({ try { localStorage.removeItem("lifedial.settings"); } catch (e) {} });  // in memory only, as before
+  }
+  setup();
+}
+EMSCRIPTEN_KEEPALIVE void web_warp(float k) { web::clockWarp = k; }
 EMSCRIPTEN_KEEPALIVE uint16_t *web_screen() { return web::screen; }
 EMSCRIPTEN_KEEPALIVE int web_brightness() { return web::brightness; }
 // Run the 32 kHz sample ISR n times, writing what the speaker pin would do as floats.

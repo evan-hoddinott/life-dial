@@ -13,8 +13,15 @@
 using std::min;
 using std::max;
 template<class T> T constrain(T v, T a, T b) { return min(b, max(a, v)); }
-inline uint32_t millis() { return (uint32_t)(uint64_t)emscripten_get_now(); }
-inline uint32_t micros() { return (uint32_t)(uint64_t)(emscripten_get_now() * 1000.0); }
+inline double webNow() {  // ms, monotonic, scaled by web::clockWarp
+  double t = emscripten_get_now();
+  if (web::clockReal < 0) web::clockReal = web::clockVirt = t;
+  web::clockVirt += (t - web::clockReal) * web::clockWarp;
+  web::clockReal = t;
+  return web::clockVirt;
+}
+inline uint32_t millis() { return (uint32_t)(uint64_t)webNow(); }
+inline uint32_t micros() { return (uint32_t)(uint64_t)(webNow() * 1000.0); }
 inline uint32_t esp_random() { return (uint32_t)(emscripten_random() * 4294967296.0); }
 constexpr int LOW = 0, HIGH = 1, INPUT_PULLUP = 2;
 inline int digitalRead(int pin) {  // G42 knob press

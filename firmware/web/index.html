@@ -71,6 +71,8 @@
   .btn.red { --c: var(--red); --c-dk: var(--red-dk); }
   .btn.off { --c: var(--mid); --c-dk: var(--dark); color: var(--light); }
   .btn.gold { --c: var(--gold); --c-dk: #9a5f12; }
+  .btn.green { --c: #2f9a4a; --c-dk: #1d5a35; }
+  .btn.wide { grid-column: 1 / -1; }
   .badge { position: absolute; top: -9px; right: -7px; background: var(--red-lt); color: var(--cream); font-size: 11px;
     padding: 2px 6px 1px; border-radius: 6px; box-shadow: 0 2px 0 var(--red-dk); letter-spacing: .08em;
     animation: jig 1.6s ease-in-out infinite; pointer-events: none; }
@@ -109,6 +111,7 @@
   .start .panel { align-items: center; padding: 26px 28px 30px; max-width: 360px; animation: pop .5s cubic-bezier(.3, 1.6, .5, 1); }
   .start .btn { font-size: 30px; padding: 16px 52px 13px; --c: var(--red); --c-dk: var(--red-dk); }
   .start p { margin: 0; text-align: center; color: var(--pale); font-size: 16px; line-height: 1.4; }
+  .start .btn.watch { font-size: 17px; padding: 10px 18px 8px; --c: #2f9a4a; --c-dk: #1d5a35; }
   @keyframes pop { from { transform: scale(.6); opacity: 0; } }
   .dropin { animation: dropin .7s cubic-bezier(.3, 1.5, .5, 1); }
   @keyframes dropin { from { transform: translateY(-40px) scale(.7) rotate(-8deg); opacity: 0; } }
@@ -197,6 +200,7 @@
       <p class="hint" id="iosHint" hidden>On iPhone: Share → Add to Home Screen</p>
     </div>
     <div class="buttons">
+      <button class="btn green wide" id="watch" title="A scripted Commander game, played on this Dial">WATCH A GAME</button>
       <button class="btn" id="tour" title="Replay the Sol tour">TOUR</button>
       <button class="btn gold" id="newsBtn">WHAT'S NEW<span class="badge" id="newsBadge" hidden>NEW</span></button>
       <button class="btn orange" id="fbBtn">FEEDBACK</button>
@@ -243,6 +247,7 @@
     <div class="title">LIFE DIAL</div>
     <p>The same firmware as the real M5&nbsp;Dial,<br>running right here.</p>
     <button class="btn" id="play">PLAY</button>
+    <button class="btn watch" id="watchStart">WATCH A GAME</button>
   </div>
 </div>
 
@@ -257,6 +262,16 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, v); } catch {} },
 };
 const BUILD = "__BUILD__";  // stamped by build.sh
+// A demo game borrows the Dial's saved table (demo/player.js). If the page closed mid-demo,
+// put the visitor's own table back before the firmware boots and reads it.
+try {
+  const snap = JSON.parse(localStorage.getItem("lifedial.web.demo"));
+  if (snap) {
+    for (const k of Object.keys(localStorage)) if (k.startsWith("lifedial.") && !k.startsWith("lifedial.web.")) localStorage.removeItem(k);
+    for (const [k, v] of Object.entries(snap)) localStorage.setItem(k, v);
+    localStorage.removeItem("lifedial.web.demo");
+  }
+} catch {}
 const phone = matchMedia("(max-width: 820px)");
 const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
 let motion = store.get("lifedial.web.motion") ?? (matchMedia("(prefers-reduced-motion: reduce)").matches ? "0" : "1");
@@ -420,6 +435,7 @@ const clamp = (v) => Math.max(0, Math.min(239, Math.round(v)));
 const toDevice = (p) => [clamp((p.x - (C - SCREEN_R)) * 2), clamp((p.y - (C - SCREEN_R)) * 2)];
 
 dial.addEventListener("pointerdown", (e) => {
+  if (demo) { e.preventDefault(); demo.interrupt(); return; }
   if (!fw.ready || e.button > 0 || drag) return;
   const p = local(e);
   if (p.r > OUT_R + 2) return;
@@ -486,6 +502,7 @@ dial.addEventListener("contextmenu", (e) => e.preventDefault());
 // Wheel over the dial: scroll up = clockwise = up, the firmware's default.
 let wheelAcc = 0;
 $("stage").addEventListener("wheel", (e) => {
+  if (demo) { e.preventDefault(); demo.interrupt(); return; }
   if (!fw.ready) return;
   e.preventDefault();
   wheelAcc -= e.deltaY * (e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 400 : 1);
@@ -495,6 +512,12 @@ $("stage").addEventListener("wheel", (e) => {
 
 const busy = () => !$("start").hidden || document.querySelector("dialog[open]") || $("menu").classList.contains("open");
 addEventListener("keydown", (e) => {
+  noteInput();
+  if (demo) {
+    if (e.key === "Escape") demo.exit();
+    else if (!e.target.matches?.("button")) demo.interrupt();
+    return;
+  }
   if (e.key === "Escape" && $("menu").classList.contains("open")) return openMenu(false);
   if (!fw.ready || busy() || e.target.matches?.("input, textarea")) return;
   const k = e.key;
@@ -504,7 +527,7 @@ addEventListener("keydown", (e) => {
   else return;
   e.preventDefault();
 });
-addEventListener("keyup", (e) => { if ((e.key === " " || e.key === "Enter") && buttonDown) { e.preventDefault(); setButton(false); } });
+addEventListener("keyup", (e) => { if (!demo && (e.key === " " || e.key === "Enter") && buttonDown) { e.preventDefault(); setButton(false); } });
 addEventListener("blur", () => setButton(false));
 
 // ---------------------------------------------------------------------------
@@ -752,6 +775,65 @@ $("fbForm").addEventListener("submit", async (e) => {
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   })(last);
 })();
+
+// ---------------------------------------------------------------------------
+// The demo game (demo/*.js, loaded on first use): rubber-hose gloves play a scripted
+// Commander game on this Dial. demoHost is everything the driver needs from the page.
+let demo = null, lastInputAt = performance.now();
+const noteInput = () => { lastInputAt = performance.now(); };
+for (const ev of ["pointerdown", "wheel", "touchstart"]) addEventListener(ev, noteInput, { passive: true, capture: true });
+const demoHost = {
+  dial,
+  turn: (n) => turn(n),
+  button: (down) => setButton(down),
+  touch: (down, xy) => fw.touch(down, xy),
+  state: dialState,
+  screen: () => new Uint16Array(Module.HEAPU16.buffer, Module._web_screen(), 240 * 240),
+  reboot: () => { Module._web_reboot(); gripTarget = gripShown = 0; },
+  warp: (k) => Module._web_warp(k),
+  // Swap Math.random (esp_random() in the web build) for fn while it returns numbers.
+  random(fn) { const real = Math.random; Math.random = () => fn() ?? real(); return () => { Math.random = real; }; },
+};
+async function watchGame(attract = false) {
+  if (demo || !fw.ready) return;
+  openMenu(false);
+  for (const d of document.querySelectorAll("dialog[open]")) d.close();
+  const startWasUp = !$("start").hidden;
+  if (!attract) { startAudio(); syncWake(); }
+  $("start").hidden = true;
+  if (!document.querySelector("link[data-demo]")) {
+    const css = document.createElement("link");
+    css.rel = "stylesheet"; css.href = `demo/demo.css?v=${BUILD}`; css.dataset.demo = "";
+    document.head.append(css);
+  }
+  const { Demo } = await import(`./demo/player.js?v=${BUILD}`);
+  demo = new Demo(demoHost, { attract });
+  demoHost.done = (d) => {
+    demo = null;
+    noteInput();
+    if (d.again) setTimeout(() => watchGame(), 50);
+    else if (attract && startWasUp) $("start").hidden = false;
+  };
+  demo.start();
+}
+click("watch", () => watchGame());
+click("watchStart", () => watchGame());
+// Attract mode: after a minute idle on the PLAY card, or on an untouched table.
+setInterval(async () => {
+  if (demo || !fw.ready || reduceMotion || document.hidden || performance.now() - lastInputAt < 60000) return;
+  if (document.querySelector("dialog[open]") || $("menu").classList.contains("open")) return;
+  if ($("start").hidden) {
+    const s = parseState(await dialState());
+    const n = s.players || 0, fresh = n && s.life.slice(0, n).every((v) => v === s.life[0]) && s.alive === n;
+    if (!(s.screen === "overview" || s.screen === "title") || !fresh || s.tour >= 0) return;
+  }
+  watchGame(true);
+}, 5000);
+function parseState(line) {
+  const out = {};
+  for (const [, k, v] of (line || "").matchAll(/(\w+)=(\S+)/g)) out[k] = v.includes(",") ? v.split(",").map(Number) : isNaN(+v) ? v : +v;
+  return out;
+}
 
 var Module = {
   onSerial(line) { if (stateWaiter && line.startsWith("state ")) stateWaiter(line); else console.log(line); },

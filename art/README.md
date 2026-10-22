@@ -24,6 +24,8 @@ scripts/preview.sh 20        # composite a life total over all themes
 | Coin flip | `sprites/fx_coin.aseprite` | `export/fx_coin.png` + json | 16×16; tags `spin` (12 × 45 ms), `heads`, `tails` |
 | Title / Victory / Defeat | `scripts/make_screens.lua` | `export/screen_*_sheet.png` + gif | 120×120 full screens, layers bg + art; title text via `--script-param title=...` |
 | Background | `sprites/bg_<T>.aseprite` | `export/bg_<T>_sheet.png` (6 cols) + gif | 24 frames × 100 ms seamless loop; layers swirl / rim |
+| Card faces | `scripts/make_cards.lua` | `export/card_art.png` + json (copied to `firmware/web/demo/`) | demo game: 16×22 face per card in `firmware/web/demo/cards.json` + 24×16 zoom art; cost as 1-px dots, never mana symbols; `card_art_board.png` is a 5× review board |
+| Demo gloves | `scripts/make_gloves.lua` | `../firmware/web/demo/gloves.png` + json | 23×23 cells at card scale (1 px = 3 glove units), one row per pose; per-frame hotspot; cuff in the R ramp, swapped per seat by the page, which scales the same pixels up at the Dial |
 
 Recoloring the digit fill: it only uses indices 6, 7, 8 (light, pale, cream);
 map them onto a ramp's top three steps for damage/gain flashes.

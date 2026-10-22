@@ -12,6 +12,8 @@ inline bool touching = false, touchReleased = false, touchSeen = false;
 inline int touchX = 0, touchY = 0;     // device px, 0..239
 inline uint16_t screen[240 * 240];     // byte-swapped RGB565, exactly what the GC9A01 gets
 inline int brightness = 255;
+// The firmware's clock (millis/micros). warp > 1 runs it faster (the demo skips the tour's dwells).
+inline double clockWarp = 1, clockVirt = 0, clockReal = -1;
 // Audio: esp.h keeps the firmware's 32 kHz sample ISR; the WebAudio callback runs it on demand.
 inline bool timerRunning = false;
 inline int8_t sdmLevel = 0;            // sigma-delta (soft sine) output, -128..127
