@@ -185,6 +185,10 @@ export class Table {
     this.onHover?.(true);
   }
   fillZoom(z, name, pt) {
+    this.fillCard(z, name, pt);
+    this.fitZoom(z);
+  }
+  fillCard(z, name, pt) {
     const c = this.cards[name];
     z.className = `${z.classList.contains("hover") ? "zoom hover" : "zoom"} c-${frameColor(c)}`;
     const f = FRAME_VARS[frameColor(c)];
@@ -201,23 +205,66 @@ export class Table {
     z.querySelector(".za").append(this.zoomArt(c.name));
     z.querySelector(".zt").textContent = c.type;
     z.querySelector(".ztext").textContent = c.oracle.replace(/\s*\([^)]*\)/g, "");  // reminder text off, like Arena
-    this.fitZoom(z);
   }
-  // The art row never participates in text fitting. Only whole art-pixel scales,
-  // and whole font-grid steps, are allowed; long rules make the card taller.
-  fitZoom(z) {
-    const artScale = Math.max(1, Math.floor((Math.min(this.phone ? 246 : 294, innerWidth - 24) - 30) / 24));
-    z.style.setProperty("--art-scale", artScale);
-    z.style.width = `${24 * artScale + 30}px`;
-    z.style.setProperty("--oracle-size", "16px");
-    const hidden = z.hidden;
-    z.hidden = false;
-    if (z.offsetHeight > innerHeight - 24) z.style.setProperty("--oracle-size", "8px");
-    if (!z.classList.contains("hover")) {
-      z.style.left = `${Math.round((innerWidth - z.offsetWidth) / 2)}px`;
-      z.style.top = `${Math.max(12, Math.round((innerHeight - z.offsetHeight) / 2))}px`;
+  // Every big card is the same size: one art scale, one text size, one height (the tallest
+  // card's), picked once per screen size. Text sizes are whole device pixels per font pixel
+  // (the font's grid is 8 per em), so it stays crisp at any display scaling.
+  cardLayout() {
+    const dpr = devicePixelRatio || 1, key = `${innerWidth}x${innerHeight}@${dpr}`;
+    if (this.layoutFor?.key === key) return this.layoutFor;
+    const probe = this.hoverEl.cloneNode(false);
+    probe.className = "zoom hover";
+    probe.hidden = false;
+    Object.assign(probe.style, { visibility: "hidden", left: "0px", top: "0px", height: "" });
+    this.fx.append(probe);
+    const maxH = Math.floor(innerHeight * (this.phone ? 0.62 : 0.8)), maxW = Math.min(innerWidth - 24, 360);
+    const size = (n) => +(8 * n / dpr).toFixed(3);
+    // The cards with the most words decide the height; measuring those few is enough.
+    const longest = Object.keys(this.art.cards).sort((a, b) => this.textLen(b) - this.textLen(a)).slice(0, 6);
+    const measure = (L) => {
+      this.applyLayout(probe, L, 0);
+      let h = 0;
+      for (const name of longest) { this.fillCard(probe, name); h = Math.max(h, probe.offsetHeight); }
+      return h;
+    };
+    const layout = (s, text, name) => ({ s, w: 24 * s + 30, text, lh: text * 1.5, name, type: text });
+    let pick = null;
+    // Biggest crisp text (whole device pixels per font pixel, 10-14 CSS px), then of the
+    // cards that fit, the one shaped most like a real card (5:7). If none fits (a 1x screen
+    // only has 8 or 16), 12 px it is.
+    const shape = (L) => Math.abs(L.w / L.h - 5 / 7);
+    for (let n = Math.floor(14 * dpr / 8); n >= 1 && size(n) >= 10 && !pick; --n) {
+      for (let s = 5; 24 * s + 30 <= maxW && s <= 13; ++s) {
+        const L = layout(s, size(n), size(n + 1)), h = measure(L);
+        if (h <= maxH && (!pick || shape({ ...L, h }) < shape(pick))) pick = { ...L, h };
+      }
     }
-    z.hidden = hidden;
+    if (!pick) {
+      for (let s = 5; 24 * s + 30 <= maxW && s <= 13; ++s) {
+        const L = layout(s, 12, 16), h = measure(L);
+        if (!pick || (h <= maxH ? pick.h > maxH || shape({ ...L, h }) < shape(pick) : h < pick.h)) pick = { ...L, h };
+      }
+    }
+    probe.remove();
+    return (this.layoutFor = { key, ...pick });
+  }
+  textLen(name) { const c = this.cards[name]; return c.oracle.replace(/\s*\([^)]*\)/g, "").length + c.name.length + c.type.length; }
+  applyLayout(z, L, h) {
+    z.style.setProperty("--art-scale", L.s);
+    z.style.setProperty("--oracle-size", `${L.text}px`);
+    z.style.setProperty("--oracle-lh", `${L.lh}px`);
+    z.style.setProperty("--name-size", `${L.name}px`);
+    z.style.setProperty("--type-size", `${L.type}px`);
+    z.style.width = `${L.w}px`;
+    z.style.height = h ? `${h}px` : "";
+  }
+  fitZoom(z) {
+    const L = this.cardLayout();
+    this.applyLayout(z, L, L.h);
+    if (!z.classList.contains("hover")) {
+      z.style.left = `${Math.round((innerWidth - L.w) / 2)}px`;
+      z.style.top = `${Math.max(12, Math.round((innerHeight - L.h) / 2))}px`;
+    }
   }
   // The card's art at 24x16, cut from the atlas onto a canvas the CSS scales up crisply.
   zoomArt(name) {

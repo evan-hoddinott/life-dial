@@ -102,31 +102,33 @@ export class Demo {
     // in the dark, the driver takes it over (remembers the visitor's game, walks out of the
     // tour, starts clean). Then the table comes up around the Dial, the gloves float in, and
     // the screen switches back on.
-    this.driver = new Driver(this.host);
-    const dark = this.host.power(false, 420);
-    html.classList.add("demo-on");
-    snapshotStorage();
-    await dark;
-    await this.driver.leaveTour();
-    localStorage.setItem("lifedial.settings", demoSettings());
-    localStorage.removeItem("lifedial.table");
-    this.host.reboot();
-    await this.driver.screen("title");
-    await sleep(this.still ? 0 : 250);  // the Dial has finished resizing
-
-    this.table = new Table(this.root, this.cards, script.SEATS, { art, dial: this.host.dial, still: this.still,
-      onHover: (on) => (on ? this.holds.add("hover") : this.holds.delete("hover")) });
-    this.gloves = new Gloves(this.root, this.table, this.host.dial, { still: this.still, under: this.under });
-    await this.gloves.ready;
-    document.fonts?.ready.then(() => this.table.onResize());
-    this.game = new Game(script, this.cards);
-    const dealt = this.game.snapshot();  // hands come off the libraries once the Dial says NEW GAME
-    this.table.sync({ ...dealt, seats: dealt.seats.map((s) => ({ ...s, hand: [] })) });
-    this.applySpeed(1);
-    await this.opening();
-    this.onVis = () => { if (document.hidden) this.pause(); };
-    document.addEventListener("visibilitychange", this.onVis);
+    // Anything that goes wrong, setup included, ends in teardown: the visitor's game comes back
+    // and the screen switches back on.
     try {
+      this.driver = new Driver(this.host);
+      const dark = this.host.power(false, 420);
+      html.classList.add("demo-on");
+      snapshotStorage();
+      await dark;
+      await this.driver.leaveTour();
+      localStorage.setItem("lifedial.settings", demoSettings());
+      localStorage.removeItem("lifedial.table");
+      this.host.reboot();
+      await this.driver.screen("title");
+      await sleep(this.still ? 0 : 250);  // the Dial has finished resizing
+
+      this.table = new Table(this.root, this.cards, script.SEATS, { art, dial: this.host.dial, still: this.still,
+        onHover: (on) => (on ? this.holds.add("hover") : this.holds.delete("hover")) });
+      this.gloves = new Gloves(this.root, this.table, this.host.dial, { still: this.still, under: this.under });
+      await this.gloves.ready;
+      document.fonts?.ready.then(() => this.table.onResize());
+      this.game = new Game(script, this.cards);
+      const dealt = this.game.snapshot();  // hands come off the libraries once the Dial says NEW GAME
+      this.table.sync({ ...dealt, seats: dealt.seats.map((s) => ({ ...s, hand: [] })) });
+      this.applySpeed(1);
+      await this.opening();
+      this.onVis = () => { if (document.hidden) this.pause(); };
+      document.addEventListener("visibilitychange", this.onVis);
       await this.run();
       await this.finale();
     } catch (err) {

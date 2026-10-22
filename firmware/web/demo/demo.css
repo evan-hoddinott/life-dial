@@ -61,13 +61,13 @@ html:not(.still) { transition: --dial .6s steps(12); }
 .p-R { --p: #ff5a4e; } .p-G { --p: #6ad45a; } .p-C { --p: #a397b0; }
 
 /* The 24x16 canvas has an explicit integer scale. Text cannot shrink its row. */
-.zoom { position: absolute; padding: 6px; display: grid;
-  grid-template-rows: auto auto auto auto; gap: 6px; color: var(--outline);
+.zoom { position: absolute; padding: 6px; display: grid; box-sizing: border-box;
+  grid-template-rows: auto auto auto 1fr; gap: 6px; color: var(--outline);
   --f1: #6e5f80; --f2: #a397b0; --f3: #f4f0e6; z-index: 250; }
 .zoom[hidden] { display: none; }
 .zoom .zh { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 6px;
   border-image-source: var(--inner-frame); padding: 0; filter: none; }
-.zoom .zn { font-size: 16px; line-height: 20px; overflow-wrap: anywhere; }
+.zoom .zn { font-size: var(--name-size, 16px); line-height: 1.25; overflow-wrap: anywhere; }
 .zoom .zc { display: flex; flex-wrap: wrap; justify-content: end; gap: 3px; max-width: 60px; padding: 3px 0; }
 .zoom .zc b, .zoom .zc i { width: 9px; height: 9px; background: var(--p, #d9d0dc);
   box-shadow: 0 -1px var(--outline), 0 1px var(--outline), -1px 0 var(--outline), 1px 0 var(--outline); }
@@ -76,9 +76,10 @@ html:not(.still) { transition: --dial .6s steps(12); }
 .zoom .za { width: calc(24px * var(--art-scale)); height: calc(16px * var(--art-scale));
   background: var(--f1); box-shadow: 0 0 0 3px var(--outline); }
 .zoom .za canvas { display: block; width: 100%; height: 100%; image-rendering: pixelated; }
-.zoom .zt { border-image-source: var(--inner-frame); filter: none; padding: 0; font-size: 8px; line-height: 12px; }
-.zoom .zo { border-image-source: var(--oracle-frame); filter: none; padding: 0;
-  font-size: var(--oracle-size, 16px); line-height: 1.5; white-space: pre-line; overflow-wrap: anywhere; }
+.zoom .zt { border-image-source: var(--inner-frame); filter: none; padding: 0; font-size: var(--type-size, 8px); line-height: 1.5; }
+/* the cream behind the rules text is also a plain fill, so it reads even if the frame image doesn't draw */
+.zoom .zo { border-image-source: var(--oracle-frame); filter: none; padding: 0; background: #f4f0e6; background-clip: padding-box;
+  color: #1a1426; font-size: var(--oracle-size, 16px); line-height: var(--oracle-lh, 1.5); white-space: pre-line; overflow-wrap: anywhere; }
 .zoom .zo .zpt { display: block; width: max-content; margin: 6px 0 0 auto; background: var(--cream);
   padding: 0 3px; box-shadow: 0 0 0 3px var(--outline); font-size: 16px; line-height: 20px; }
 .zoom.pop { animation: zoom-pop .42s steps(6); }
