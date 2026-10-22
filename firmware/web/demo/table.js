@@ -36,9 +36,12 @@ export class Table {
     this.burns = [];
     this.snap = null;
     this.layer = el("div", "layer");
-    this.svg = svgEl("svg", { class: "layer" });
+    // Arrows are drawn in art pixels on a screen-sized canvas the CSS scales up crisply.
+    this.pix = el("canvas", "layer pix");
+    this.pctx = this.pix.getContext("2d");
+    this.arrows = [];
     this.fx = el("div", "layer");
-    root.append(this.layer, this.svg, this.fx);
+    root.append(this.layer, this.pix, this.fx);
     this.zoomEl = el("div", "zoom");
     this.zoomEl.hidden = true;
     this.hoverEl = el("div", "zoom hover");
@@ -58,7 +61,7 @@ export class Table {
     this.libs = seats.map(() => this.cardEl({ back: true }));
     this.libN = seats.map(() => { const n = el("div", "pile-n"); this.layer.append(n); return n; });
     this.pools = seats.map(() => { const n = el("div", "pile-n"); n.style.fontSize = "15px"; n.style.color = "#ffd24a"; this.layer.append(n); return n; });
-    this.crown = svgCrown();
+    this.crown = pixelCrown();
     this.crown.style.opacity = 0;
     this.fx.append(this.crown);
     this.crownAt = null;
@@ -476,6 +479,7 @@ export class Table {
     this.revealing = null;
   }
   frame(now) {
+    this.drawArrows(now);
     for (const b of this.burns) this.burnFrame(b, Math.min(14, Math.floor((now - b.t0) / b.dur * 14)));
     this.burns = this.burns.filter((b) => {
       if (now - b.t0 < b.dur) return true;
@@ -588,14 +592,38 @@ export class Table {
       return { x: (dx / len) * reach * k, y: (dy / len) * reach * k - Math.abs(k) * 22, r: t < 0.22 ? -0.15 * (t / 0.22) : 0.12 * k };
     };
   }
+  // A targeting arrow: a dashed pixel line arcing from -> to that grows out, marches, and goes.
   arrow(from, to, ms = 900, gold = false) {
-    const g = svgEl("g", { class: `arrow${gold ? " gold" : ""}` });
-    const mx = (from.x + to.x) / 2, my = Math.min(from.y, to.y) - 80;
-    g.append(svgEl("path", { d: `M${from.x},${from.y} Q${mx},${my} ${to.x},${to.y}` }));
-    const ang = Math.atan2(to.y - my, to.x - mx), hx = to.x, hy = to.y;
-    g.append(svgEl("path", { d: `M${hx - 16 * Math.cos(ang - 0.5)},${hy - 16 * Math.sin(ang - 0.5)} L${hx},${hy} L${hx - 16 * Math.cos(ang + 0.5)},${hy - 16 * Math.sin(ang + 0.5)}`, style: "stroke-dasharray:none" }));
-    this.svg.append(g);
-    setTimeout(() => g.remove(), this.ms(ms) + 40);
+    this.arrows.push({ from, to, gold, t0: performance.now(), dur: this.ms(ms) });
+  }
+  drawArrows(now) {
+    const S = this.S, c = this.pctx, W = Math.ceil(innerWidth / S), H = Math.ceil(innerHeight / S);
+    if (this.pix.width !== W || this.pix.height !== H) { this.pix.width = W; this.pix.height = H; }
+    this.arrows = this.arrows.filter((a) => now - a.t0 < a.dur);
+    if (!this.arrows.length && !this.pixDirty) return;
+    c.clearRect(0, 0, W, H);
+    this.pixDirty = this.arrows.length > 0;
+    const march = Math.floor(now / (1000 / 12)) % 7;  // dashes step along at 12 fps
+    for (const a of this.arrows) {
+      const t = (now - a.t0) / a.dur, grow = this.still ? 1 : Math.min(1, t / 0.25);
+      const x0 = a.from.x / S, y0 = a.from.y / S, x2 = a.to.x / S, y2 = a.to.y / S;
+      const x1 = (x0 + x2) / 2, y1 = Math.min(y0, y2) - 80 / S;
+      const pts = [];
+      for (let k = 0, n = Math.ceil(Math.hypot(x2 - x0, y2 - y0) * 1.6); k <= n * grow; ++k) {
+        const u = k / n, v = 1 - u;
+        pts.push([Math.round(v * v * x0 + 2 * v * u * x1 + u * u * x2), Math.round(v * v * y0 + 2 * v * u * y1 + u * u * y2)]);
+      }
+      const on = pts.filter((_, k) => (k + 7 - march) % 7 < 4);
+      if (grow >= 1) {  // the head: a chevron back along the curve's last direction
+        const ang = Math.atan2(y2 - y1, x2 - x1);
+        for (const side of [-0.6, 0.6]) for (let k = 0; k <= 5; ++k)
+          on.push([Math.round(x2 - Math.cos(ang + side) * k), Math.round(y2 - Math.sin(ang + side) * k)]);
+      }
+      c.fillStyle = "#0d0a14";
+      for (const [x, y] of on) c.fillRect(x - 1, y - 1, 3, 3);
+      c.fillStyle = a.gold ? "#ffd24a" : "#ff5a4e";
+      for (const [x, y] of on) c.fillRect(x, y, 1, 1);
+    }
   }
   moveCrown(seat) {
     if (seat == null || seat < 0) { this.crown.style.opacity = 0; this.crownSeat = -1; return; }
@@ -617,16 +645,13 @@ export class Table {
 
 // ---------------------------------------------------------------- helpers
 function el(tag, cls) { const e = document.createElement(tag); if (cls) e.className = cls; return e; }
-function svgEl(tag, attrs) {
-  const e = document.createElementNS("http://www.w3.org/2000/svg", tag);
-  for (const [k, v] of Object.entries(attrs || {})) e.setAttribute(k, v);
-  return e;
-}
-function svgCrown() {
-  const s = svgEl("svg", { class: "crown", viewBox: "0 0 17 13", "shape-rendering": "crispEdges" });
-  s.innerHTML = `<path fill="#1a1426" d="M0 3h3v2h2V1h2v2h3V1h2v4h2V3h3v10H0z"/><path fill="#e8a020" d="M1 4h1v2h4V2h1v2h3V2h1v4h4V4h1v8H1z"/>
-    <path fill="#ffd24a" d="M1 6h15v2H1z"/><path fill="#ff5a4e" d="M4 9h2v2H4zM11 9h2v2h-2z"/><path fill="#4cb8ff" d="M7.5 9h2v2h-2z"/>`;
-  return s;
+// The monarch's crown, 17x13 art pixels.
+function pixelCrown() {
+  const cv = el("canvas", "crown"), c = cv.getContext("2d");
+  cv.width = 17; cv.height = 13;
+  for (const [fill, d] of [["#1a1426", "M0 3h3v2h2V1h2v2h3V1h2v4h2V3h3v10H0z"], ["#e8a020", "M1 4h1v2h4V2h1v2h3V2h1v4h4V4h1v8H1z"],
+    ["#ffd24a", "M1 6h15v2H1z"], ["#ff5a4e", "M4 9h2v2H4zM11 9h2v2h-2z"], ["#4cb8ff", "M7 9h3v2H7z"]]) { c.fillStyle = fill; c.fill(new Path2D(d)); }
+  return cv;
 }
 const FRAME_VARS = {
   W: ["#9a5f12", "#fff2b0", "#f4f0e6"], U: ["#1a4a80", "#2a7fd4", "#a8e4ff"], B: ["#3a1450", "#7a2fa0", "#e2c4f0"],

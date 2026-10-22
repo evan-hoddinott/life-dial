@@ -109,7 +109,7 @@ export class Driver {
   // Its lessons dwell ~2 s each, so the firmware's clock runs 6x while we do it.
   async leaveTour() {
     if ((await this.state()).tour < 0) return;
-    this.warp = 6;
+    this.warp = 12;  // the demo has the screen switched off for this
     this.host.warp(this.warp);
     try { await this.walkOutOfTour(); } finally { this.warp = 0; this.host.warp(1); this.silent = false; }
   }
@@ -218,6 +218,7 @@ export class Driver {
       const s = await this.state();
       if (s.screen === "victory") return s;
       if (s.screen === "elim") {
+        this.onElim?.(s);  // the player greys the seat out on the table now, with the Dial
         if (!this.silent) await this.hooks.wait?.({ kind: "elim", ms: 1600 });
         else await sleep(1600);
         await this.press("OK");

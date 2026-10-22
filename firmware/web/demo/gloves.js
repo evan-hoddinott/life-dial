@@ -70,21 +70,22 @@ function loadSheets() {
 }
 
 export class Gloves {
-  constructor(root, table, dial, { still = false } = {}) {
+  // under: a layer beneath the Dial and the cards, for the shadows (they fall on the table only).
+  constructor(root, table, dial, { still = false, under = root } = {}) {
     this.table = table;
     this.dialEl = dial;
     this.still = still;
     this.speed = 1;
-    const layer = (cls) => {
+    const layer = (cls, parent) => {
       const e = document.createElement("div");
       e.className = cls;
       const cv = document.createElement("canvas");
       e.append(cv);
-      root.append(e);
+      parent.append(e);
       return { el: e, cv, ctx: cv.getContext("2d") };
     };
     this.g = table.seats.map((_, i) => {
-      const shadow = layer("glove-shadow"), hand = layer("glove");
+      const shadow = layer("glove-shadow", under), hand = layer("glove", root);
       const h = table.home(i);
       return { i, hand, shadow, x: h.x, y: h.y, rot: this.homeRot(i), sc: this.mini(), dip: 0, dipShown: 0,
         out: false, theta: null, anim: null,
@@ -212,11 +213,12 @@ export class Gloves {
     if (g.out) return;
     g.out = true;
     g.theta = null;
-    g.gesture++;
+    const id = ++g.gesture;
     this.setPose(g, "idle");
     // anticipation: a short dip back toward the table
     const back = { x: g.x - Math.cos(g.rot) * 22, y: g.y - Math.sin(g.rot) * 22, sc: this.mini() * 0.82 };
     await this.move(g, back, 130, { ease: easeInOut });
+    if (g.gesture !== id) return;  // sent home mid wind-up: don't climb back up over the swoop out
     const c = this.center(), a = this.seatAngle(i), r = this.rect().width * 0.36;
     await this.move(g, { x: c.x + Math.cos(a) * r, y: c.y + Math.sin(a) * r, rot: a + Math.PI, sc: this.big() }, 450, { path: "arc" });
   }
@@ -305,6 +307,9 @@ export class Gloves {
         g.anim.step(t);
         if (t >= 1) { const d = g.anim.done; g.anim = null; d(); }
       }
+      // Nothing should leave a glove big at the Dial unless it's working it; if a move got
+      // cut off, send it home.
+      if (!g.out && !g.anim && g.sc > this.mini() * 1.3) { g.out = true; this.swoopOut(g.i); }
       this.paint(g);
       this.weigh(g, now);
       // hovering at home: a slow, heavy bob, stepped at 24 fps like the poses

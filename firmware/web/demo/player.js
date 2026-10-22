@@ -12,6 +12,18 @@ const SNAPSHOT_KEY = "lifedial.web.demo";  // the visitor's own table while the 
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const frame = () => new Promise((ok) => requestAnimationFrame(() => ok()));
 class Exit extends Error {}
+// The whole show runs at this tempo (x1 on the chip). Below 1 is slower: the page's tweens,
+// the gloves and the knob pace all stretch; the firmware's own animations stay real time.
+const TEMPO = 0.6;
+
+// How long (real ms) to hold after a beat so its caption can be read before the next one
+// replaces it. speed is the chip: 1, or 2 when the visitor wants it quicker. shown is how long
+// the caption has been up; only half of it counts, since eyes were on the hands and cards.
+function readHold(caption, speed, shown) {
+  const sums = /\d+\s*[+=×]\s*\d+/.test(caption) ? 600 : 0;  // "13 + 9 = 22" takes a moment
+  const need = 500 + caption.length * 55 + sums;              // ~18 characters a second
+  return Math.min(2500, Math.max(700, need - shown / 2)) / speed;
+}
 
 // ---------------------------------------------------------------- the visitor's game is safe
 // Every lifedial.* key except the page's own lifedial.web.* ones belongs to the firmware.
@@ -70,6 +82,7 @@ export class Demo {
     this.exiting = false;
     this.speed = 1;
     this.timing = [];
+    this.pendingOut = new Set();  // seats the engine has out but the Dial hasn't killed yet
   }
 
   // ---------------------------------------------------------------- setup and teardown
@@ -79,29 +92,38 @@ export class Demo {
     this.cards = cards.cards;
     this.root = document.createElement("div");
     this.root.id = "demo";
-    document.body.append(this.root);
-    html.classList.add("demo-on");
+    this.root.className = "intro";
+    this.under = document.createElement("div");  // glove shadows: on the table, under the Dial and cards
+    this.under.id = "demo-under";
+    document.body.append(this.under, this.root);
     this.hud();
-    await frame(); await sleep(350);  // let the Dial settle at its demo size
 
-    // Take the Dial: remember the visitor's game, walk out of the tour, start clean.
+    // The opening. The Dial's screen switches off and the Dial eases down to its table size;
+    // in the dark, the driver takes it over (remembers the visitor's game, walks out of the
+    // tour, starts clean). Then the table comes up around the Dial, the gloves float in, and
+    // the screen switches back on.
     this.driver = new Driver(this.host);
+    const dark = this.host.power(false, 420);
+    html.classList.add("demo-on");
     snapshotStorage();
-    this.say("Shuffling up...");
+    await dark;
     await this.driver.leaveTour();
     localStorage.setItem("lifedial.settings", demoSettings());
     localStorage.removeItem("lifedial.table");
     this.host.reboot();
     await this.driver.screen("title");
+    await sleep(this.still ? 0 : 250);  // the Dial has finished resizing
 
     this.table = new Table(this.root, this.cards, script.SEATS, { art, dial: this.host.dial, still: this.still,
       onHover: (on) => (on ? this.holds.add("hover") : this.holds.delete("hover")) });
-    this.gloves = new Gloves(this.root, this.table, this.host.dial, { still: this.still });
+    this.gloves = new Gloves(this.root, this.table, this.host.dial, { still: this.still, under: this.under });
     await this.gloves.ready;
     document.fonts?.ready.then(() => this.table.onResize());
     this.game = new Game(script, this.cards);
     const dealt = this.game.snapshot();  // hands come off the libraries once the Dial says NEW GAME
     this.table.sync({ ...dealt, seats: dealt.seats.map((s) => ({ ...s, hand: [] })) });
+    this.applySpeed(1);
+    await this.opening();
     this.onVis = () => { if (document.hidden) this.pause(); };
     document.addEventListener("visibilitychange", this.onVis);
     try {
@@ -117,7 +139,9 @@ export class Demo {
     this.table?.destroy();
     this.gloves?.destroy();
     this.root.remove();
+    this.under?.remove();
     document.documentElement.classList.remove("demo-on");
+    this.host.power(true, 0);
     restoreStorage();
     this.host.reboot();
     this.host.done?.(this);
@@ -148,6 +172,38 @@ export class Demo {
       await new Promise((ok) => { this.wake = ok; setTimeout(ok, 200); });
     }
     if (this.exiting) throw new Exit();
+  }
+
+  // The table rises out of the dark in a ripple from the Dial outward, the gloves float in from
+  // the edges of the screen and wave, the Dial's screen switches on, and the HUD drops in.
+  async opening() {
+    const t = this.table, c = this.gloves.center(), still = this.still;
+    if (!still) {
+      for (const e of t.layer.children) {
+        const r = e.getBoundingClientRect();
+        const d = Math.hypot(r.left + r.width / 2 - c.x, r.top + r.height / 2 - c.y);
+        e.style.animationDelay = `${Math.round(d * 0.9)}ms`;
+        e.classList.add("rise");
+      }
+      for (const g of this.gloves.g) {  // off the edge of the screen, past their seats
+        const h = t.home(g.i), dx = h.x - c.x, dy = h.y - c.y, k = Math.max(innerWidth, innerHeight) / Math.hypot(dx, dy);
+        Object.assign(g, { x: c.x + dx * k, y: c.y + dy * k, px: c.x + dx * k, py: c.y + dy * k });
+      }
+    }
+    this.root.classList.add("lit");  // the table's own fade up (demo.css)
+    await this.table.wait(700);
+    await Promise.all(this.gloves.g.map(async (g) => {
+      await this.table.wait(g.i * 140);
+      const h = t.home(g.i);
+      await this.gloves.move(g, { ...h, rot: this.gloves.homeRot(g.i) }, 900);
+      this.gloves.thud(g, 0.12);
+    }));
+    for (const g of this.gloves.g) this.gloves.wave(g.i);
+    await this.table.wait(500);
+    await this.host.power(true, 650);
+    for (const e of t.layer.children) { e.classList.remove("rise"); e.style.animationDelay = ""; }
+    this.root.classList.remove("intro");
+    await this.table.wait(400);
   }
 
   // ---------------------------------------------------------------- HUD
@@ -182,10 +238,11 @@ export class Demo {
     for (const b of ctl.children) b.addEventListener("click", (e) => e.currentTarget.blur());
   }
   applySpeed(tempo) {
-    const s = this.speed * tempo;
+    const s = this.speed * tempo * TEMPO;
     if (this.table) this.table.speed = s;
     if (this.gloves) this.gloves.speed = s;
     if (this.driver) this.driver.paceMs = Math.max(25, 60 / s);
+    this.tempo = s;
   }
   say(text) {
     this.captionEl.textContent = text;
@@ -226,10 +283,12 @@ export class Demo {
           if (glove >= 0 && glove !== seat) this.gloves.swoopOut(glove);  // heads home while the next one comes in
           glove = seat;
           this.driver.hooks = this.gloves.hooks(seat);
+          this.driver.onElim = () => this.showOut();
           await this.driver.run(op[2], op.slice(3).filter((a) => typeof a !== "object"));
+          this.showOut();  // anyone the Dial took out without an elimination screen (the win)
           const next = beat.do[k + 1];
           if (!next || next[0] !== "dial" || next[1] !== op[1]) { this.gloves.swoopOut(seat); glove = -1; }
-          if (op[2] === "newGame") this.table.sync(this.game.snapshot());
+          if (op[2] === "newGame") this.table.sync(this.masked(this.game.snapshot()));
         } else if (op[0] === "loop") {
           await this.loop(op[1], op[2], beat.popoff === "infinite");
         } else {
@@ -237,6 +296,7 @@ export class Demo {
         }
       }
       await this.table.wait(beat.turn === "Setup" ? 300 : 450);
+      await this.read(beat, performance.now() - t0);
       this.timing.push([b, beat.turn, Math.round(performance.now() - t0)]);
     }
     console.debug("[demo] beat times (ms)", this.timing, "total", this.timing.reduce((n, t) => n + t[2], 0));
@@ -300,18 +360,18 @@ export class Demo {
       t.flyNumber({ x: p.x, y: p.y - 70 }, p, `${d > 0 ? "+" : ""}${d}`, d > 0 ? "heal" : "dmg", quick ? 380 : 650);
     }
     for (const e of events) if (e.type === "reveal") await t.reveal(e);
-    t.sync(snap, { origins });
+    for (const e of events) if (e.type === "lose") this.pendingOut.add(e.seat);
+    t.sync(this.masked(snap), { origins });
     for (const e of events) {
       if (e.type === "monarch" && !quick) t.sticker({ x: t.plateXY(e.seat).x, y: t.plateXY(e.seat).y + 30 }, "LONG LIVE THE MONARCH", "var(--gold)");
       if (e.type === "leave" && e.to === "command") t.sticker(t.plateXY(e.seat), "TO THE COMMAND ZONE", "var(--violet, #7a2fa0)");
-      if (e.type === "lose") { t.sticker(t.plateXY(e.seat), "OUT!", "var(--red)", -10); await t.wait(500); }
       if (e.type === "mana") t.sticker(t.xy(e.seat, e.key), "+{C}{C}", "var(--mid)");
     }
     // The gloves react at home: a wave goodbye when a player is out, and outside the pop-off's
     // fast passes a thumbs up for a good play (an attack, the crown, a counter), a fist on damage.
     const hurt = new Set(), proud = new Set();
     for (const e of events) {
-      if (e.type === "lose") this.gloves.wave(e.seat);
+      if (e.type === "lose") continue;  // showOut() waves, when the Dial says so
       else if (e.type === "damage") hurt.add(e.to);
       else if (e.type === "life" && e.delta < 0) hurt.add(e.seat);
       else if (e.type === "attack" || e.type === "monarch") proud.add(e.seat);
@@ -323,6 +383,26 @@ export class Demo {
     }
     const busy = events.some((e) => ["draw", "land", "cast", "attack", "token", "search", "reveal", "lose", "turn"].includes(e.type));
     await t.wait(quick ? 140 : busy ? 400 : 140);
+  }
+  // The engine knows a player is out the moment the damage resolves, but the Dial only does
+  // once a glove has entered it. The table keeps them in until the Dial's elimination screen.
+  masked(snap) {
+    if (!this.pendingOut.size) return snap;
+    return { ...snap, seats: snap.seats.map((s) => (this.pendingOut.has(s.i) ? { ...s, lost: false } : s)) };
+  }
+  showOut() {
+    if (!this.pendingOut.size) return;
+    const out = [...this.pendingOut];
+    this.pendingOut.clear();
+    this.table.sync(this.game.snapshot());
+    for (const s of out) {
+      this.table.sticker(this.table.plateXY(s), "OUT!", "var(--red)", -10);
+      this.gloves.wave(s);
+    }
+  }
+  // After a beat's ops, hold so the caption can be read before the next one replaces it.
+  async read(beat, shown) {
+    await sleep(this.still ? 0 : readHold(beat.caption, this.speed, shown));
   }
   // The pop-off: each pass speeds up like a Balatro score tally.
   async loop(n, ops, infinite) {
@@ -346,6 +426,7 @@ export class Demo {
   async finale() {
     const w = this.game.winner;
     if (w < 0) return;
+    this.showOut();
     this.gloves.cheer(w);
     await this.table.wait(1500);
     const name = NAMES[w];

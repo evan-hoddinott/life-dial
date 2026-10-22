@@ -98,7 +98,7 @@
     touch-action: none; user-select: none; -webkit-user-select: none;
     transform: rotateX(var(--tx, 0deg)) rotateY(var(--ty, 0deg)) translateY(var(--sink, 0px)) scale(var(--sc, 1));
     transition: transform .12s ease-out, filter .12s;
-    filter: drop-shadow(0 calc(var(--dial) * .03 - var(--sink, 0px)) 0 #0d0a14cc); }
+    filter: drop-shadow(0 calc(var(--dial) * .03 - var(--sink, 0px)) 0 #0d0a14cc) drop-shadow(0 0 calc(var(--dial) * .09) var(--glow, transparent)); }
   #dial.spinning { cursor: grabbing; }
   #dial.down { --sink: 6px; --sc: .985; }
   #dial.screen { cursor: pointer; }
@@ -364,6 +364,18 @@ function drawBezel(grip, pressed) {
 
 // Glass: a faint dithered crescent of highlight on the top left of the screen.
 const glare = document.createElement("canvas"); glare.width = glare.height = L;
+// The screen is lit: a soft bloom of itself over the glass (drawn small, scaled up smooth: a
+// cheap blur), and its average colour spills onto the table around the Dial.
+const bloom = document.createElement("canvas"); bloom.width = bloom.height = 24;
+const blctx = bloom.getContext("2d", { willReadFrequently: true });
+let spill = [0, 0, 0], spillN = 0;
+// Screen power for the demo: a CRT-style switch off (to a line, then a dot) and on.
+const power = { from: 1, to: 1, t0: 0, ms: 1 };
+const powerNow = () => { const t = Math.min(1, (performance.now() - power.t0) / power.ms); return power.from + (power.to - power.from) * t; };
+function setPower(on, ms) {
+  Object.assign(power, { from: powerNow(), to: on ? 1 : 0, t0: performance.now(), ms: reduceMotion ? 1 : Math.max(1, ms) });
+  return new Promise((ok) => setTimeout(ok, power.ms));
+}
 {
   const g = glare.getContext("2d"), im = g.createImageData(L, L);
   for (let y = 0; y < L; ++y) for (let x = 0; x < L; ++x) {
@@ -397,10 +409,36 @@ function render() {
   dctx.drawImage(bez, 0, 0, 336, 336);
   dctx.save();
   dctx.beginPath(); dctx.arc(168, 168, 120, 0, Math.PI * 2); dctx.clip();
-  const bright = Math.max(.12, Module._web_brightness() / 255);
-  if (bright < .99) dctx.filter = `brightness(${bright})`;
-  dctx.drawImage(scr, 48, 48);
+  const bright = Math.max(.12, Module._web_brightness() / 255), p = powerNow();
+  dctx.fillStyle = "#07060b"; dctx.fillRect(48, 48, 240, 240);  // the panel when it's dark
+  if (p >= 1) {
+    dctx.filter = `brightness(${(bright * 1.12).toFixed(3)}) saturate(1.15)`;
+    dctx.drawImage(scr, 48, 48);
+    dctx.filter = "none";
+    blctx.drawImage(scr, 0, 0, 24, 24);
+    dctx.globalCompositeOperation = "lighter";
+    dctx.globalAlpha = .22 * bright;
+    dctx.imageSmoothingEnabled = true;
+    dctx.drawImage(bloom, 40, 40, 256, 256);
+    dctx.imageSmoothingEnabled = false;
+    dctx.globalAlpha = 1;
+    dctx.globalCompositeOperation = "source-over";
+  } else if (p > 0) {
+    // Power: first a bright line opens across (0..0.3), then the picture opens from it.
+    const h = p < .3 ? 2 : 2 + 238 * ((p - .3) / .7) ** 2, w = p < .3 ? 240 * (p / .3) : 240;
+    dctx.drawImage(scr, 0, 120 - h / 2, 240, h, 168 - w / 2, 168 - h / 2, w, h);
+    dctx.globalAlpha = Math.max(0, 1 - p * 1.2);
+    dctx.fillStyle = "#f4f0e6"; dctx.fillRect(168 - w / 2, 168 - h / 2, w, h);
+    dctx.globalAlpha = 1;
+  }
   dctx.restore();
+  if (++spillN % 8 === 0 && !reduceMotion) {  // the light on the table, eased so it doesn't flicker
+    const d = blctx.getImageData(0, 0, 24, 24).data, avg = [0, 0, 0];
+    for (let i = 0; i < d.length; i += 4) for (let c = 0; c < 3; ++c) avg[c] += d[i + c] / 576;
+    const k = p * bright;
+    spill = spill.map((v, c) => v + (avg[c] * k - v) * .5);
+    dial.style.setProperty("--glow", `rgb(${spill.map((v) => Math.round(Math.min(255, v * 1.6))).join(" ")} / .45)`);
+  }
   dctx.drawImage(glare, 0, 0, 336, 336);
 }
 
@@ -790,6 +828,7 @@ const demoHost = {
   state: dialState,
   screen: () => new Uint16Array(Module.HEAPU16.buffer, Module._web_screen(), 240 * 240),
   reboot: () => { Module._web_reboot(); gripTarget = gripShown = 0; },
+  power: setPower,  // (on, ms): the screen switches off to a line, or back on
   warp: (k) => Module._web_warp(k),
   // Swap Math.random (esp_random() in the web build) for fn while it returns numbers.
   random(fn) { const real = Math.random; Math.random = () => fn() ?? real(); return () => { Math.random = real; }; },
