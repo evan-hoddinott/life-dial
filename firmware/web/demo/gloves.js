@@ -111,7 +111,9 @@ export class Gloves {
   ms(t) { return this.still ? 0 : t / this.speed; }
 
   // ---------------------------------------------------------------- geometry
-  rect() { return this.dialEl.getBoundingClientRect(); }
+  // The Dial's box, read once per frame: reading it between the per-glove style writes
+  // would force a style recalc for every glove.
+  rect() { return (this.box ??= this.dialEl.getBoundingClientRect()); }
   logical(lx, ly) { const r = this.rect(); return { x: r.left + (lx / L) * r.width, y: r.top + (ly / L) * r.height }; }
   device([dx, dy]) { return this.logical(SCREEN0 + (dx + 0.5) / 2, SCREEN0 + (dy + 0.5) / 2); }
   center() { const r = this.rect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; }
@@ -297,6 +299,7 @@ export class Gloves {
     else this.dialEl.style.removeProperty("--sink");
   }
   frame(now) {
+    this.box = null;
     const steps = Math.floor(this.clock / STEP) - this.stepN;
     for (let k = 0; k < Math.min(steps, 4); ++k) { this.stepN++; for (const g of this.g) this.step(g); }
     this.stepN += Math.max(0, steps - 4);

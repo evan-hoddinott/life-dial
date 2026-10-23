@@ -204,13 +204,17 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   .foot { text-align: left; color: var(--light); font-size: 8px; line-height: 16px; }
 
   .stage { position: relative; display: grid; place-items: center; align-self: center; }
+  /* The Dial's drop shadow is its silhouette drawn once into a canvas behind it: a CSS
+     filter on a canvas that repaints every frame would re-run every frame. */
+  .dial-box { position: relative; isolation: isolate; }
   #dial { display: block; width: var(--dial); height: var(--dial); image-rendering: pixelated; cursor: grab; outline: none;
-    touch-action: none; user-select: none; -webkit-user-select: none; transform: translateY(var(--sink, 0px));
-    filter: drop-shadow(0 12px 0 var(--shadow)); }
+    touch-action: none; user-select: none; -webkit-user-select: none; transform: translateY(var(--sink, 0px)); }
+  #dialShadow { position: absolute; inset: 0; width: 100%; height: 100%; z-index: -1; image-rendering: pixelated;
+    transform: translateY(12px); pointer-events: none; }
   #dial.spinning { cursor: grabbing; }
   #dial.down { --sink: 6px; }
+  #dial.down + #dialShadow { transform: translateY(18px); }
   #dial.screen { cursor: pointer; }
-  .glow { display: none; }
 
   .start { position: fixed; inset: 0; z-index: 4; display: grid; place-items: center; background: #0d0a14cc; padding: 18px; }
   .start .panel { align-items: center; padding: 24px 18px; width: 354px; max-width: 100%; animation: pop .3s steps(3, end); }
@@ -319,9 +323,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     <div class="foot">Real Dial firmware, compiled to WebAssembly<span id="build"></span></div>
   </section>
   <div class="stage" id="stage">
-    <div class="glow"></div>
-    <div><canvas id="dial" width="336" height="336" tabindex="0"
-      aria-label="Life Dial. Drag the ring to turn, click it to press, tap the screen."></canvas></div>
+    <div class="dial-box"><canvas id="dial" width="336" height="336" tabindex="0"
+      aria-label="Life Dial. Drag the ring to turn, click it to press, tap the screen."></canvas><canvas
+      id="dialShadow" width="168" height="168" aria-hidden="true"></canvas></div>
   </div>
 </main>
 
@@ -474,11 +478,10 @@ function drawBezel(grip, pressed) {
 
 // Glass: a faint dithered crescent of highlight on the top left of the screen.
 const glare = document.createElement("canvas"); glare.width = glare.height = L;
-// The screen is lit: a soft bloom of itself over the glass (drawn small, scaled up smooth: a
-// cheap blur), and its average colour spills onto the table around the Dial.
+// The screen is lit: a soft bloom of itself over the glass (10x10 block averages, scaled up
+// smooth: a cheap blur).
 const bloom = document.createElement("canvas"); bloom.width = bloom.height = 24;
-const blctx = bloom.getContext("2d", { willReadFrequently: true });
-let spill = [0, 0, 0], spillN = 0;
+const blctx = bloom.getContext("2d"), blimg = blctx.createImageData(24, 24), blsum = new Uint32Array(24 * 24 * 3);
 // Screen power for the demo: a CRT-style switch off (to a line, then a dot) and on.
 const power = { from: 1, to: 1, t0: 0, ms: 1 };
 const powerNow = () => { const t = Math.min(1, (performance.now() - power.t0) / power.ms); return power.from + (power.to - power.from) * t; };
@@ -496,38 +499,82 @@ function setPower(on, ms) {
   }
   g.putImageData(im, 0, 0);
 }
+{  // the Dial's shadow: its silhouette, in the shadow colour
+  const g = $("dialShadow").getContext("2d"), im = g.createImageData(L, L);
+  for (let i = 0; i < L * L; ++i) if (R[i] < OUT_R) im.data.set([...P.shadow, 255], i * 4);
+  g.putImageData(im, 0, 0);
+}
 
-let gripShown = 0, gripTarget = 0, lastGrip = NaN, lastPressed = null;
+// Firmware screen pixel (byte-swapped RGB565, as pushed to the GC9A01) -> RGBA, with the
+// panel's brightness(bright * 1.12) saturate(1.15) baked in. Rebuilt when brightness changes,
+// so the per-frame work is one lookup per pixel instead of a canvas filter.
+const LUT = new Uint32Array(65536);
+let lutBright = -1;
+function buildLut(raw) {
+  const k = Math.max(.12, raw / 255) * 1.12, s = 1.15;
+  const c = (v) => Math.max(0, Math.min(255, v));
+  for (let w = 0; w < 65536; ++w) {
+    const v = ((w & 0xff) << 8) | (w >> 8);
+    const r5 = (v >> 11) & 31, g6 = (v >> 5) & 63, b5 = v & 31;
+    const r = c(((r5 << 3) | (r5 >> 2)) * k), g = c(((g6 << 2) | (g6 >> 4)) * k), b = c(((b5 << 3) | (b5 >> 2)) * k);
+    const R = c((.213 + .787 * s) * r + (.715 - .715 * s) * g + (.072 - .072 * s) * b);
+    const G = c((.213 - .213 * s) * r + (.715 + .285 * s) * g + (.072 - .072 * s) * b);
+    const B = c((.213 - .213 * s) * r + (.715 - .715 * s) * g + (.072 + .928 * s) * b);
+    LUT[w] = (0xff000000 | (Math.round(B) << 16) | (Math.round(G) << 8) | Math.round(R)) >>> 0;
+  }
+  lutBright = raw;
+}
+// Block-average the (already brightened) screen down to the 24x24 bloom.
+function updateBloom() {
+  blsum.fill(0);
+  for (let y = 0; y < 240; ++y) {
+    const row = ((y / 10) | 0) * 24;
+    for (let x = 0; x < 240; ++x) {
+      const v = spx[y * 240 + x], j = (row + ((x / 10) | 0)) * 3;
+      blsum[j] += v & 0xff; blsum[j + 1] += (v >> 8) & 0xff; blsum[j + 2] += (v >> 16) & 0xff;
+    }
+  }
+  const d = blimg.data;
+  for (let i = 0; i < 576; ++i) { d[i * 4] = blsum[i * 3] / 100; d[i * 4 + 1] = blsum[i * 3 + 1] / 100; d[i * 4 + 2] = blsum[i * 3 + 2] / 100; d[i * 4 + 3] = 255; }
+  blctx.putImageData(blimg, 0, 0);
+}
+
+let gripShown = 0, gripTarget = 0, lastGrip = NaN, lastPressed = null, lastP = NaN;
+const prevSrc = new Uint16Array(57600);
 function render() {
   requestAnimationFrame(render);
   if (!drag || drag.mode === "pending" || drag.mode === "touch")
     gripShown += (gripTarget - gripShown) * (reduceMotion ? 1 : .35);
+  let dirty = false;
   if (Math.abs(gripShown - lastGrip) > .05 || buttonDown !== lastPressed) {
     drawBezel(gripShown, buttonDown);
-    lastGrip = gripShown; lastPressed = buttonDown;
+    lastGrip = gripShown; lastPressed = buttonDown; dirty = true;
   }
-  // firmware screen: byte-swapped RGB565, as pushed to the GC9A01 -> RGBA
+  const raw = Module._web_brightness();
+  const relit = raw !== lutBright;
+  if (relit) buildLut(raw);
   const src = new Uint16Array(Module.HEAPU16.buffer, Module._web_screen(), 240 * 240);
+  let changed = relit;
   for (let i = 0; i < 57600; ++i) {
-    const v = ((src[i] & 0xff) << 8) | (src[i] >> 8);
-    const r = (v >> 11) & 31, g = (v >> 5) & 63, b = v & 31;
-    spx[i] = 0xff000000 | (((b << 3) | (b >> 2)) << 16) | (((g << 2) | (g >> 4)) << 8) | ((r << 3) | (r >> 2));
+    const w = src[i];
+    if (relit || w !== prevSrc[i]) { prevSrc[i] = w; spx[i] = LUT[w]; changed = true; }
   }
-  sctx.putImageData(simg, 0, 0);
+  const p = powerNow();
+  if (changed) { sctx.putImageData(simg, 0, 0); if (p >= 1) updateBloom(); }
+  else if (p >= 1 && lastP < 1) updateBloom();
+  // Nothing new on the screen, the knob or the power: leave the last frame up.
+  if (!changed && !dirty && p === lastP) return;
+  lastP = p;
   dctx.imageSmoothingEnabled = false;
   dctx.clearRect(0, 0, 336, 336);
   dctx.drawImage(bez, 0, 0, 336, 336);
   dctx.save();
   dctx.beginPath(); dctx.arc(168, 168, 120, 0, Math.PI * 2); dctx.clip();
-  const bright = Math.max(.12, Module._web_brightness() / 255), p = powerNow();
   dctx.fillStyle = "#07060b"; dctx.fillRect(48, 48, 240, 240);  // the panel when it's dark
   if (p >= 1) {
-    dctx.filter = `brightness(${(bright * 1.12).toFixed(3)}) saturate(1.15)`;
     dctx.drawImage(scr, 48, 48);
-    dctx.filter = "none";
-    blctx.drawImage(scr, 0, 0, 24, 24);
     dctx.globalCompositeOperation = "lighter";
-    dctx.globalAlpha = .22 * bright;
+    dctx.globalAlpha = .2;  // the bloom is already at the panel's brightness
     dctx.imageSmoothingEnabled = true;
     dctx.drawImage(bloom, 40, 40, 256, 256);
     dctx.imageSmoothingEnabled = false;
@@ -542,13 +589,6 @@ function render() {
     dctx.globalAlpha = 1;
   }
   dctx.restore();
-  if (++spillN % 8 === 0 && !reduceMotion) {  // the light on the table, eased so it doesn't flicker
-    const d = blctx.getImageData(0, 0, 24, 24).data, avg = [0, 0, 0];
-    for (let i = 0; i < d.length; i += 4) for (let c = 0; c < 3; ++c) avg[c] += d[i + c] / 576;
-    const k = p * bright;
-    spill = spill.map((v, c) => v + (avg[c] * k - v) * .5);
-    dial.style.setProperty("--glow", `rgb(${spill.map((v) => Math.round(Math.min(255, v * 1.6))).join(" ")} / .45)`);
-  }
   dctx.drawImage(glare, 0, 0, 336, 336);
 }
 
@@ -599,14 +639,7 @@ dial.addEventListener("pointerdown", (e) => {
 });
 dial.addEventListener("pointermove", (e) => {
   const p = local(e);
-  if (!drag) {  // cursor hint + a little Balatro tilt toward the pointer
-    dial.classList.toggle("screen", p.r < SCREEN_R);
-    if (!reduceMotion && e.pointerType === "mouse") {
-      dial.style.setProperty("--tx", `${(-(p.y - C) / C * 6).toFixed(2)}deg`);
-      dial.style.setProperty("--ty", `${((p.x - C) / C * 6).toFixed(2)}deg`);
-    }
-    return;
-  }
+  if (!drag) { dial.classList.toggle("screen", p.r < SCREEN_R); return; }  // cursor hint
   if (e.pointerId !== drag.id) return;
   if (drag.mode === "touch") { fw.touch(true, toDevice(p)); return; }
   let d = p.a - drag.last;
@@ -644,7 +677,6 @@ function endPointer(e) {
 }
 dial.addEventListener("pointerup", endPointer);
 dial.addEventListener("pointercancel", endPointer);
-dial.addEventListener("pointerleave", () => { if (!drag) { dial.style.setProperty("--tx", "0deg"); dial.style.setProperty("--ty", "0deg"); } });
 dial.addEventListener("contextmenu", (e) => e.preventDefault());
 
 // Wheel over the dial: scroll up = clockwise = up, the firmware's default.
@@ -712,7 +744,6 @@ click("optMotion", () => {
   reduceMotion = !reduceMotion;
   store.set("lifedial.web.motion", reduceMotion ? "0" : "1");
   document.documentElement.classList.toggle("still", reduceMotion);
-  dial.style.setProperty("--tx", "0deg"); dial.style.setProperty("--ty", "0deg");
   chip("optMotion", !reduceMotion);
 });
 
@@ -906,16 +937,23 @@ $("fbForm").addEventListener("submit", async (e) => {
   const uRes = gl.getUniformLocation(pr, "res"), uT = gl.getUniformLocation(pr, "t");
   const uSpin = gl.getUniformLocation(pr, "spin"), uFlash = gl.getUniformLocation(pr, "flash");
   const PIX = 5;  // css px per swirl pixel
-  function size() { cv.width = Math.ceil(innerWidth / PIX); cv.height = Math.ceil(innerHeight / PIX); gl.viewport(0, 0, cv.width, cv.height); }
+  let drawn = "";
+  function size() { cv.width = Math.ceil(innerWidth / PIX); cv.height = Math.ceil(innerHeight / PIX); gl.viewport(0, 0, cv.width, cv.height); drawn = ""; }
   size(); addEventListener("resize", size);
+  // 30 fps is plenty for a slow pixel swirl, and halves the full-screen repaints.
   let spin = 0, clock = 0, last = performance.now();
   (function frame(now) {
     requestAnimationFrame(frame);
+    if (now - last < 1000 / 30 - 2) return;
     const dt = Math.min(.1, (now - last) / 1000); last = now;
     if (!reduceMotion) clock += dt;  // motion off freezes the swirl where it is
     spin += dt * spinEnergy * .9;
     spinEnergy *= Math.exp(-dt * 2.2);
     flash *= Math.exp(-dt * 6);
+    if (flash < .004) flash = 0;
+    const key = `${cv.width} ${cv.height} ${clock} ${spin.toFixed(4)} ${flash}`;
+    if (key === drawn) return;  // frozen: the last frame is still right
+    drawn = key;
     gl.uniform2f(uRes, cv.width, cv.height);
     gl.uniform1f(uT, clock);
     gl.uniform1f(uSpin, spin);

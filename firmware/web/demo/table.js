@@ -596,7 +596,8 @@ export class Table {
       const quarter = Math.round(o.r / (Math.PI / 2));
       o.el.classList.toggle("pulse", Boolean(o.pop && o.pop(now) > 1.05));
       o.el.style.visibility = o.s < 0.1 || flip < 0.25 ? "hidden" : "";
-      o.el.style.transform = `translate(${x}px, ${y}px) rotate(${quarter * 90}deg)`;
+      const xf = `translate(${x}px, ${y}px) rotate(${quarter * 90}deg)`;
+      if (xf !== o.xf) { o.xf = xf; o.el.style.transform = xf; }  // most cards sit still most frames
     }
     if (this.crownAt) {
       const c = this.crownAt, t = c.dur ? Math.min(1, (now - c.t0) / c.dur) : 1, e = easeOutBack(t);
