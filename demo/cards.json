@@ -1,0 +1,760 @@
+{
+ "_note": "Card data courtesy of Scryfall (https://scryfall.com). Baked by firmware/tools/bake_cards.mjs; do not edit by hand.",
+ "baked": "2026-10-22",
+ "cards": {
+  "All That Glitters": {
+   "name": "All That Glitters",
+   "cost": "{1}{W}",
+   "cmc": 2,
+   "type": "Enchantment — Aura",
+   "oracle": "Enchant creature\nEnchanted creature gets +1/+1 for each artifact and/or enchantment you control.",
+   "colors": [
+    "W"
+   ],
+   "identity": [
+    "W"
+   ]
+  },
+  "Anguished Unmaking": {
+   "name": "Anguished Unmaking",
+   "cost": "{1}{W}{B}",
+   "cmc": 3,
+   "type": "Instant",
+   "oracle": "Exile target nonland permanent. You lose 3 life.",
+   "colors": [
+    "B",
+    "W"
+   ],
+   "identity": [
+    "B",
+    "W"
+   ]
+  },
+  "Arcane Signet": {
+   "name": "Arcane Signet",
+   "cost": "{2}",
+   "cmc": 2,
+   "type": "Artifact",
+   "oracle": "{T}: Add one mana of any color in your commander's color identity.",
+   "colors": [],
+   "identity": [],
+   "produces": [
+    "B",
+    "G",
+    "R",
+    "U",
+    "W"
+   ]
+  },
+  "Ashnod's Altar": {
+   "name": "Ashnod's Altar",
+   "cost": "{3}",
+   "cmc": 3,
+   "type": "Artifact",
+   "oracle": "Sacrifice a creature: Add {C}{C}.",
+   "colors": [],
+   "identity": [],
+   "produces": [
+    "C"
+   ]
+  },
+  "Assassin": {
+   "name": "Assassin",
+   "cost": "",
+   "cmc": 0,
+   "type": "Token Creature — Assassin",
+   "oracle": "Deathtouch, haste",
+   "power": "1",
+   "toughness": "1",
+   "colors": [
+    "B"
+   ],
+   "identity": [
+    "B"
+   ],
+   "token": true
+  },
+  "Bitterblossom": {
+   "name": "Bitterblossom",
+   "cost": "{1}{B}",
+   "cmc": 2,
+   "type": "Kindred Enchantment — Faerie",
+   "oracle": "At the beginning of your upkeep, you lose 1 life and create a 1/1 black Faerie Rogue creature token with flying.",
+   "colors": [
+    "B"
+   ],
+   "identity": [
+    "B"
+   ]
+  },
+  "Blood Artist": {
+   "name": "Blood Artist",
+   "cost": "{1}{B}",
+   "cmc": 2,
+   "type": "Creature — Vampire",
+   "oracle": "Whenever this creature or another creature dies, target player loses 1 life and you gain 1 life.",
+   "power": "0",
+   "toughness": "1",
+   "colors": [
+    "B"
+   ],
+   "identity": [
+    "B"
+   ]
+  },
+  "Boros Charm": {
+   "name": "Boros Charm",
+   "cost": "{R}{W}",
+   "cmc": 2,
+   "type": "Instant",
+   "oracle": "Choose one —\n• Boros Charm deals 4 damage to target player or planeswalker.\n• Permanents you control gain indestructible until end of turn.\n• Target creature gains double strike until end of turn.",
+   "colors": [
+    "R",
+    "W"
+   ],
+   "identity": [
+    "R",
+    "W"
+   ]
+  },
+  "Brainstorm": {
+   "name": "Brainstorm",
+   "cost": "{U}",
+   "cmc": 1,
+   "type": "Instant",
+   "oracle": "Draw three cards, then put two cards from your hand on top of your library in any order.",
+   "colors": [
+    "U"
+   ],
+   "identity": [
+    "U"
+   ]
+  },
+  "Command Tower": {
+   "name": "Command Tower",
+   "cost": "",
+   "cmc": 0,
+   "type": "Land",
+   "oracle": "{T}: Add one mana of any color in your commander's color identity.",
+   "colors": [],
+   "identity": [],
+   "produces": [
+    "B",
+    "G",
+    "R",
+    "U",
+    "W"
+   ]
+  },
+  "Counterspell": {
+   "name": "Counterspell",
+   "cost": "{U}{U}",
+   "cmc": 2,
+   "type": "Instant",
+   "oracle": "Counter target spell.",
+   "colors": [
+    "U"
+   ],
+   "identity": [
+    "U"
+   ]
+  },
+  "Cultivate": {
+   "name": "Cultivate",
+   "cost": "{2}{G}",
+   "cmc": 3,
+   "type": "Sorcery",
+   "oracle": "Search your library for up to two basic land cards, reveal those cards, put one onto the battlefield tapped and the other into your hand, then shuffle.",
+   "colors": [
+    "G"
+   ],
+   "identity": [
+    "G"
+   ]
+  },
+  "Cyclonic Rift": {
+   "name": "Cyclonic Rift",
+   "cost": "{1}{U}",
+   "cmc": 2,
+   "type": "Instant",
+   "oracle": "Return target nonland permanent you don't control to its owner's hand.\nOverload {6}{U} (You may cast this spell for its overload cost. If you do, change \"target\" in its text to \"each.\")",
+   "colors": [
+    "U"
+   ],
+   "identity": [
+    "U"
+   ]
+  },
+  "Drake": {
+   "name": "Drake",
+   "cost": "",
+   "cmc": 0,
+   "type": "Token Creature — Drake",
+   "oracle": "Flying",
+   "power": "2",
+   "toughness": "2",
+   "colors": [
+    "U"
+   ],
+   "identity": [
+    "U"
+   ],
+   "token": true
+  },
+  "Ethereal Armor": {
+   "name": "Ethereal Armor",
+   "cost": "{W}",
+   "cmc": 1,
+   "type": "Enchantment — Aura",
+   "oracle": "Enchant creature\nEnchanted creature gets +1/+1 for each enchantment you control and has first strike.",
+   "colors": [
+    "W"
+   ],
+   "identity": [
+    "W"
+   ]
+  },
+  "Exotic Orchard": {
+   "name": "Exotic Orchard",
+   "cost": "",
+   "cmc": 0,
+   "type": "Land",
+   "oracle": "{T}: Add one mana of any color that a land an opponent controls could produce.",
+   "colors": [],
+   "identity": [],
+   "produces": [
+    "B",
+    "G",
+    "R",
+    "U",
+    "W"
+   ]
+  },
+  "Fact or Fiction": {
+   "name": "Fact or Fiction",
+   "cost": "{3}{U}",
+   "cmc": 4,
+   "type": "Instant",
+   "oracle": "Reveal the top five cards of your library. An opponent separates those cards into two piles. Put one pile into your hand and the other into your graveyard.",
+   "colors": [
+    "U"
+   ],
+   "identity": [
+    "U"
+   ]
+  },
+  "Forest": {
+   "name": "Forest",
+   "cost": "",
+   "cmc": 0,
+   "type": "Basic Land — Forest",
+   "oracle": "({T}: Add {G}.)",
+   "colors": [],
+   "identity": [
+    "G"
+   ],
+   "produces": [
+    "G"
+   ]
+  },
+  "Godless Shrine": {
+   "name": "Godless Shrine",
+   "cost": "",
+   "cmc": 0,
+   "type": "Land — Plains Swamp",
+   "oracle": "({T}: Add {W} or {B}.)\nAs this land enters, you may pay 2 life. If you don't, it enters tapped.",
+   "colors": [],
+   "identity": [
+    "B",
+    "W"
+   ],
+   "produces": [
+    "B",
+    "W"
+   ]
+  },
+  "Island": {
+   "name": "Island",
+   "cost": "",
+   "cmc": 0,
+   "type": "Basic Land — Island",
+   "oracle": "({T}: Add {U}.)",
+   "colors": [],
+   "identity": [
+    "U"
+   ],
+   "produces": [
+    "U"
+   ]
+  },
+  "Jungle Shrine": {
+   "name": "Jungle Shrine",
+   "cost": "",
+   "cmc": 0,
+   "type": "Land",
+   "oracle": "This land enters tapped.\n{T}: Add {R}, {G}, or {W}.",
+   "colors": [],
+   "identity": [
+    "G",
+    "R",
+    "W"
+   ],
+   "produces": [
+    "G",
+    "R",
+    "W"
+   ]
+  },
+  "Kolaghan's Command": {
+   "name": "Kolaghan's Command",
+   "cost": "{1}{B}{R}",
+   "cmc": 3,
+   "type": "Instant",
+   "oracle": "Choose two —\n• Return target creature card from your graveyard to your hand.\n• Target player discards a card.\n• Destroy target artifact.\n• Kolaghan's Command deals 2 damage to any target.",
+   "colors": [
+    "B",
+    "R"
+   ],
+   "identity": [
+    "B",
+    "R"
+   ]
+  },
+  "Lightning Greaves": {
+   "name": "Lightning Greaves",
+   "cost": "{2}",
+   "cmc": 2,
+   "type": "Artifact — Equipment",
+   "oracle": "Equipped creature has haste and shroud. (It can't be the target of spells or abilities.)\nEquip {0}",
+   "colors": [],
+   "identity": []
+  },
+  "Mind Stone": {
+   "name": "Mind Stone",
+   "cost": "{2}",
+   "cmc": 2,
+   "type": "Artifact",
+   "oracle": "{T}: Add {C}.\n{1}, {T}, Sacrifice this artifact: Draw a card.",
+   "colors": [],
+   "identity": [],
+   "produces": [
+    "C"
+   ]
+  },
+  "Mortify": {
+   "name": "Mortify",
+   "cost": "{1}{W}{B}",
+   "cmc": 3,
+   "type": "Instant",
+   "oracle": "Destroy target creature or enchantment.",
+   "colors": [
+    "B",
+    "W"
+   ],
+   "identity": [
+    "B",
+    "W"
+   ]
+  },
+  "Mountain": {
+   "name": "Mountain",
+   "cost": "",
+   "cmc": 0,
+   "type": "Basic Land — Mountain",
+   "oracle": "({T}: Add {R}.)",
+   "colors": [],
+   "identity": [
+    "R"
+   ],
+   "produces": [
+    "R"
+   ]
+  },
+  "Mystic Remora": {
+   "name": "Mystic Remora",
+   "cost": "{U}",
+   "cmc": 1,
+   "type": "Enchantment",
+   "oracle": "Cumulative upkeep {1} (At the beginning of your upkeep, put an age counter on this permanent, then sacrifice it unless you pay its upkeep cost for each age counter on it.)\nWhenever an opponent casts a noncreature spell, you may draw a card unless that player pays {4}.",
+   "colors": [
+    "U"
+   ],
+   "identity": [
+    "U"
+   ]
+  },
+  "Nomad Outpost": {
+   "name": "Nomad Outpost",
+   "cost": "",
+   "cmc": 0,
+   "type": "Land",
+   "oracle": "This land enters tapped.\n{T}: Add {R}, {W}, or {B}.",
+   "colors": [],
+   "identity": [
+    "B",
+    "R",
+    "W"
+   ],
+   "produces": [
+    "B",
+    "R",
+    "W"
+   ]
+  },
+  "Opt": {
+   "name": "Opt",
+   "cost": "{U}",
+   "cmc": 1,
+   "type": "Instant",
+   "oracle": "Scry 1. (Look at the top card of your library. You may put that card on the bottom.)\nDraw a card.",
+   "colors": [
+    "U"
+   ],
+   "identity": [
+    "U"
+   ]
+  },
+  "Orzhov Signet": {
+   "name": "Orzhov Signet",
+   "cost": "{2}",
+   "cmc": 2,
+   "type": "Artifact",
+   "oracle": "{1}, {T}: Add {W}{B}.",
+   "colors": [],
+   "identity": [
+    "B",
+    "W"
+   ],
+   "produces": [
+    "B",
+    "W"
+   ]
+  },
+  "Pitiless Plunderer": {
+   "name": "Pitiless Plunderer",
+   "cost": "{3}{B}",
+   "cmc": 4,
+   "type": "Creature — Human Pirate",
+   "oracle": "Whenever another creature you control dies, create a Treasure token. (It's an artifact with \"{T}, Sacrifice this token: Add one mana of any color.\")",
+   "power": "1",
+   "toughness": "4",
+   "colors": [
+    "B"
+   ],
+   "identity": [
+    "B"
+   ],
+   "produces": [
+    "B",
+    "G",
+    "R",
+    "U",
+    "W"
+   ]
+  },
+  "Plains": {
+   "name": "Plains",
+   "cost": "",
+   "cmc": 0,
+   "type": "Basic Land — Plains",
+   "oracle": "({T}: Add {W}.)",
+   "colors": [],
+   "identity": [
+    "W"
+   ],
+   "produces": [
+    "W"
+   ]
+  },
+  "Ponder": {
+   "name": "Ponder",
+   "cost": "{U}",
+   "cmc": 1,
+   "type": "Sorcery",
+   "oracle": "Look at the top three cards of your library, then put them back in any order. You may shuffle.\nDraw a card.",
+   "colors": [
+    "U"
+   ],
+   "identity": [
+    "U"
+   ]
+  },
+  "Preordain": {
+   "name": "Preordain",
+   "cost": "{U}",
+   "cmc": 1,
+   "type": "Sorcery",
+   "oracle": "Scry 2, then draw a card. (To scry 2, look at the top two cards of your library, then put any number of them on the bottom and the rest on top in any order.)",
+   "colors": [
+    "U"
+   ],
+   "identity": [
+    "U"
+   ]
+  },
+  "Queen Marchesa": {
+   "name": "Queen Marchesa",
+   "cost": "{1}{R}{W}{B}",
+   "cmc": 4,
+   "type": "Legendary Creature — Human Assassin",
+   "oracle": "Deathtouch, haste\nWhen Queen Marchesa enters, you become the monarch.\nAt the beginning of your upkeep, if an opponent is the monarch, create a 1/1 black Assassin creature token with deathtouch and haste.",
+   "power": "3",
+   "toughness": "3",
+   "colors": [
+    "B",
+    "R",
+    "W"
+   ],
+   "identity": [
+    "B",
+    "R",
+    "W"
+   ]
+  },
+  "Rancor": {
+   "name": "Rancor",
+   "cost": "{G}",
+   "cmc": 1,
+   "type": "Enchantment — Aura",
+   "oracle": "Enchant creature\nEnchanted creature gets +2/+0 and has trample.\nWhen this Aura is put into a graveyard from the battlefield, return it to its owner's hand.",
+   "colors": [
+    "G"
+   ],
+   "identity": [
+    "G"
+   ]
+  },
+  "Reassembling Skeleton": {
+   "name": "Reassembling Skeleton",
+   "cost": "{1}{B}",
+   "cmc": 2,
+   "type": "Creature — Skeleton Warrior",
+   "oracle": "{1}{B}: Return this card from your graveyard to the battlefield tapped.",
+   "power": "1",
+   "toughness": "1",
+   "colors": [
+    "B"
+   ],
+   "identity": [
+    "B"
+   ]
+  },
+  "Rhystic Study": {
+   "name": "Rhystic Study",
+   "cost": "{2}{U}",
+   "cmc": 3,
+   "type": "Enchantment",
+   "oracle": "Whenever an opponent casts a spell, you may draw a card unless that player pays {1}.",
+   "colors": [
+    "U"
+   ],
+   "identity": [
+    "U"
+   ]
+  },
+  "Sacred Foundry": {
+   "name": "Sacred Foundry",
+   "cost": "",
+   "cmc": 0,
+   "type": "Land — Mountain Plains",
+   "oracle": "({T}: Add {R} or {W}.)\nAs this land enters, you may pay 2 life. If you don't, it enters tapped.",
+   "colors": [],
+   "identity": [
+    "R",
+    "W"
+   ],
+   "produces": [
+    "R",
+    "W"
+   ]
+  },
+  "Sleight of Hand": {
+   "name": "Sleight of Hand",
+   "cost": "{U}",
+   "cmc": 1,
+   "type": "Sorcery",
+   "oracle": "Look at the top two cards of your library. Put one of them into your hand and the other on the bottom of your library.",
+   "colors": [
+    "U"
+   ],
+   "identity": [
+    "U"
+   ]
+  },
+  "Sol Ring": {
+   "name": "Sol Ring",
+   "cost": "{1}",
+   "cmc": 1,
+   "type": "Artifact",
+   "oracle": "{T}: Add {C}{C}.",
+   "colors": [],
+   "identity": [],
+   "produces": [
+    "C"
+   ]
+  },
+  "Swamp": {
+   "name": "Swamp",
+   "cost": "",
+   "cmc": 0,
+   "type": "Basic Land — Swamp",
+   "oracle": "({T}: Add {B}.)",
+   "colors": [],
+   "identity": [
+    "B"
+   ],
+   "produces": [
+    "B"
+   ]
+  },
+  "Swan Song": {
+   "name": "Swan Song",
+   "cost": "{U}",
+   "cmc": 1,
+   "type": "Instant",
+   "oracle": "Counter target enchantment, instant, or sorcery spell. Its controller creates a 2/2 blue Bird creature token with flying.",
+   "colors": [
+    "U"
+   ],
+   "identity": [
+    "U"
+   ]
+  },
+  "Swords to Plowshares": {
+   "name": "Swords to Plowshares",
+   "cost": "{W}",
+   "cmc": 1,
+   "type": "Instant",
+   "oracle": "Exile target creature. Its controller gains life equal to its power.",
+   "colors": [
+    "W"
+   ],
+   "identity": [
+    "W"
+   ]
+  },
+  "Talisman of Conviction": {
+   "name": "Talisman of Conviction",
+   "cost": "{2}",
+   "cmc": 2,
+   "type": "Artifact",
+   "oracle": "{T}: Add {C}.\n{T}: Add {R} or {W}. This artifact deals 1 damage to you.",
+   "colors": [],
+   "identity": [
+    "R",
+    "W"
+   ],
+   "produces": [
+    "C",
+    "R",
+    "W"
+   ]
+  },
+  "Talrand, Sky Summoner": {
+   "name": "Talrand, Sky Summoner",
+   "cost": "{2}{U}{U}",
+   "cmc": 4,
+   "type": "Legendary Creature — Merfolk Wizard",
+   "oracle": "Whenever you cast an instant or sorcery spell, create a 2/2 blue Drake creature token with flying.",
+   "power": "2",
+   "toughness": "2",
+   "colors": [
+    "U"
+   ],
+   "identity": [
+    "U"
+   ]
+  },
+  "Teysa Karlov": {
+   "name": "Teysa Karlov",
+   "cost": "{2}{W}{B}",
+   "cmc": 4,
+   "type": "Legendary Creature — Human Advisor",
+   "oracle": "If a creature dying causes a triggered ability of a permanent you control to trigger, that ability triggers an additional time.\nCreature tokens you control have vigilance and lifelink.",
+   "power": "2",
+   "toughness": "4",
+   "colors": [
+    "B",
+    "W"
+   ],
+   "identity": [
+    "B",
+    "W"
+   ]
+  },
+  "Treasure": {
+   "name": "Treasure",
+   "cost": "",
+   "cmc": 0,
+   "type": "Token Artifact — Treasure",
+   "oracle": "{T}, Sacrifice this token: Add one mana of any color.",
+   "colors": [],
+   "identity": [],
+   "token": true
+  },
+  "Uril, the Miststalker": {
+   "name": "Uril, the Miststalker",
+   "cost": "{2}{R}{G}{W}",
+   "cmc": 5,
+   "type": "Legendary Creature — Beast",
+   "oracle": "Hexproof (This creature can't be the target of spells or abilities your opponents control.)\nUril gets +2/+2 for each Aura attached to it.",
+   "power": "5",
+   "toughness": "5",
+   "colors": [
+    "G",
+    "R",
+    "W"
+   ],
+   "identity": [
+    "G",
+    "R",
+    "W"
+   ]
+  },
+  "Utter End": {
+   "name": "Utter End",
+   "cost": "{2}{W}{B}",
+   "cmc": 4,
+   "type": "Instant",
+   "oracle": "Exile target nonland permanent.",
+   "colors": [
+    "B",
+    "W"
+   ],
+   "identity": [
+    "B",
+    "W"
+   ]
+  },
+  "Viscera Seer": {
+   "name": "Viscera Seer",
+   "cost": "{B}",
+   "cmc": 1,
+   "type": "Creature — Vampire Wizard",
+   "oracle": "Sacrifice a creature: Scry 1. (Look at the top card of your library. You may put that card on the bottom.)",
+   "power": "1",
+   "toughness": "1",
+   "colors": [
+    "B"
+   ],
+   "identity": [
+    "B"
+   ]
+  },
+  "Zulaport Cutthroat": {
+   "name": "Zulaport Cutthroat",
+   "cost": "{1}{B}",
+   "cmc": 2,
+   "type": "Creature — Human Rogue Ally",
+   "oracle": "Whenever this creature or another creature you control dies, each opponent loses 1 life and you gain 1 life.",
+   "power": "1",
+   "toughness": "1",
+   "colors": [
+    "B"
+   ],
+   "identity": [
+    "B"
+   ]
+  }
+ }
+}

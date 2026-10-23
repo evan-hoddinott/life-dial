@@ -1,0 +1,66 @@
+{
+ "sha": "f55a56b",
+ "built": "2026-10-23T19:40:46Z",
+ "changes": [
+  {
+   "sha": "f55a56b",
+   "date": "2026-10-23",
+   "subject": "Browser Dial: adaptive soundtrack"
+  },
+  {
+   "sha": "71ac9c4",
+   "date": "2026-10-23",
+   "subject": "Browser Dial: run lighter (same look)"
+  },
+  {
+   "sha": "30b7181",
+   "date": "2026-10-22",
+   "subject": "Browser Dial demo: one card size for every big card, crisp at any scaling"
+  },
+  {
+   "sha": "7fc7d0f",
+   "date": "2026-10-22",
+   "subject": "Browser Dial: pixel-true UI everywhere; gloves go home when idle"
+  },
+  {
+   "sha": "75d70c8",
+   "date": "2026-10-22",
+   "subject": "Browser Dial demo: slower, an opening, OUT in step with the Dial, pixel arrows"
+  },
+  {
+   "sha": "3174165",
+   "date": "2026-10-22",
+   "subject": "Browser Dial: WATCH A GAME, a scripted Commander demo on the real Dial"
+  },
+  {
+   "sha": "76d560b",
+   "date": "2026-10-21",
+   "subject": "Browser Dial: hold the Dial still (drop the idle bob/rotate)"
+  },
+  {
+   "sha": "c0497e5",
+   "date": "2026-10-21",
+   "subject": "Browser Dial: phone layout, installable/offline, options, what's new, feedback"
+  },
+  {
+   "sha": "57ee1d8",
+   "date": "2026-10-21",
+   "subject": "Browser Dial: drop the page CRT overlay; swirl in the Dial's orange and violet"
+  },
+  {
+   "sha": "14dc19b",
+   "date": "2026-10-21",
+   "subject": "Browser Dial: stamp the build into dial.js/wasm URLs; checkout v5"
+  },
+  {
+   "sha": "3a784f6",
+   "date": "2026-10-21",
+   "subject": "Browser Dial: Balatro-style site, pixel Dial, auto-deploy"
+  },
+  {
+   "sha": "b5aa5d3",
+   "date": "2026-10-21",
+   "subject": "Browser Dial: run the unmodified firmware as WebAssembly"
+  }
+ ]
+}
