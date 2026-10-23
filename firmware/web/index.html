@@ -306,6 +306,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       <h2>OPTIONS</h2>
       <div class="opts">
         <div class="opt">Sound <button class="chip" id="optSound" aria-pressed="true">ON</button></div>
+        <div class="opt">Music <button class="chip" id="optMusic" aria-pressed="true">ON</button></div>
         <div class="opt">Motion <button class="chip" id="optMotion" aria-pressed="true">ON</button></div>
         <div class="opt" id="rowAwake" hidden>Keep screen on <button class="chip" id="optAwake" aria-pressed="true">ON</button></div>
         <div class="opt" id="rowFull" hidden>Fullscreen <button class="chip act" id="optFull">GO</button></div>
@@ -728,15 +729,47 @@ function startAudio() {
     node.connect(hp).connect(gain).connect(ac.destination);
     audio = { ac, gain };
   } catch (err) { console.warn("no audio", err); }
+  startMusic();
 }
+// Soundtrack (music.js): its own full-rate context, following the table through web_table.
+let music = null, musicOn = store.get("lifedial.web.music") !== "0";
+async function startMusic() {
+  if (music) return music.start();
+  try {
+    const { Music } = await import(`./music.js?v=${BUILD}`);
+    music = new Music("music");
+    music.setOn(musicOn && !muted);
+    await music.start();
+  } catch (err) { console.warn("no music", err); music = null; }
+}
+let tableBuf = 0;
+function readTable() {
+  if (!fw.ready) return null;
+  tableBuf ||= Module._malloc(30 * 4);
+  Module._web_table(tableBuf);
+  const v = new Int32Array(Module.HEAP32.buffer, tableBuf, 30);
+  return { players: v[0], startLife: v[1], alive: v[2], started: !!v[3], finished: !!v[4], deviceMusic: !!v[5],
+           life: [...v.slice(6, 14)], dead: [...v.slice(14, 22)].map(Boolean), poison: [...v.slice(22, 30)] };
+}
+setInterval(() => {
+  if (!music) return;
+  const tb = readTable();
+  music.update(tb, tb?.deviceMusic);  // the Dial's own chiptune wins if someone turns it on
+}, 250);
 // Buttons give focus back to the page so space keeps pressing the Dial.
 const click = (id, fn) => $(id).addEventListener("click", (e) => { fn(e); e.currentTarget.blur(); });
 function chip(id, on, label) { const b = $(id); b.setAttribute("aria-pressed", on); b.textContent = label ?? (on ? "ON" : "OFF"); }
 
 // ---------------------------------------------------------------------------
 // Options
-function showSound() { chip("optSound", !muted); if (audio) audio.gain.gain.value = muted ? 0 : .28; }
+function showSound() {
+  chip("optSound", !muted);
+  chip("optMusic", musicOn);
+  if (audio) audio.gain.gain.value = muted ? 0 : .28;
+  music?.setOn(musicOn && !muted);
+}
 showSound();
+click("optMusic", () => { musicOn = !musicOn; store.set("lifedial.web.music", musicOn ? "1" : "0"); showSound(); });
 click("optSound", () => { muted = !muted; store.set("lifedial.web.muted", muted ? "1" : "0"); showSound(); });
 
 chip("optMotion", !reduceMotion);

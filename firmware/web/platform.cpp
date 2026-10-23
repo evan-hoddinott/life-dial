@@ -61,6 +61,19 @@ EMSCRIPTEN_KEEPALIVE void web_reboot() {
   setup();
 }
 EMSCRIPTEN_KEEPALIVE void web_warp(float k) { web::clockWarp = k; }
+// What the page's adaptive music follows, without going through the serial state line
+// (the demo owns that). out[0..5] = players, startLife, alive, started, finished, device music;
+// then life[8], dead[8], poison[8].
+EMSCRIPTEN_KEEPALIVE void web_table(int *out) {
+  const game::Table &t = game::t;
+  int head[] = {t.players, t.startLife, game::alive(), t.started, t.finished, game::settings.music};
+  for (int i = 0; i < 6; ++i) out[i] = head[i];
+  for (int p = 0; p < game::MAXP; ++p) {
+    out[6 + p] = t.life[p];
+    out[14 + p] = p < t.players && game::dead(p);
+    out[22 + p] = t.ctr[game::POISON][p];
+  }
+}
 EMSCRIPTEN_KEEPALIVE uint16_t *web_screen() { return web::screen; }
 EMSCRIPTEN_KEEPALIVE int web_brightness() { return web::brightness; }
 // Run the 32 kHz sample ISR n times, writing what the speaker pin would do as floats.
